@@ -1,0 +1,756 @@
+import type { Context } from "hono";
+import type { AppEnv } from "../auth/middleware.ts";
+import { destinationPath, withinScope } from "../auth/paths.ts";
+import { DavError, Store, type Resource, id, now, parentPath } from "./store.ts";
+import {
+  DAV,
+  type Name,
+  type Element,
+  href,
+  isDav,
+  sameName,
+  tag,
+  xmlEscape,
+  parseXml,
+  readBounded,
+  multiStatus,
+  propstat,
+  response,
+} from "./xml.ts";
+
+type Ctx = Context<AppEnv>;
+type Lock = {
+  token: string;
+  credential_id: string;
+  path: string;
+  depth: string;
+  expires_at: number;
+};
+type DeadProperty = Name & { value: string };
+const METHODS =
+  "OPTIONS, PROPFIND, PROPPATCH, GET, HEAD, PUT, MKCOL, DELETE, COPY, MOVE, LOCK, UNLOCK";
+const MAX_FILE = 16 * 1024 * 1024;
+const LIVE = [
+  "resourcetype",
+  "displayname",
+  "creationdate",
+  "getlastmodified",
+  "getetag",
+  "getcontentlength",
+  "getcontenttype",
+  "supportedlock",
+  "lockdiscovery",
+];
+function validatePath(path: string) {
+  if (
+    path.length > 2048 ||
+    path.split("/").length > 65 ||
+    path.split("/").some((s) => new TextEncoder().encode(s).length > 255)
+  )
+    throw new DavError(414, "Resource path too long");
+}
+const etag = (resource: Resource) => '"' + resource.version + '"';
+const property = (resource: Resource): DeadProperty[] => JSON.parse(resource.properties);
+const names = (elements: Element[]): Name[] => elements.map(({ uri, local }) => ({ uri, local }));
+
+function checkConditions(request: Request, resource: Resource | null, read = false) {
+  const match = request.headers.get("If-Match");
+  const noneMatch = request.headers.get("If-None-Match");
+  const current = resource ? etag(resource) : null;
+  const includes = (header: string, weak: boolean) =>
+    header
+      .split(",")
+      .map((s) => s.trim())
+      .some((s) =>
+        s === "*"
+          ? current !== null
+          : current !== null && (weak ? s.replace(/^W\//, "") : s) === current,
+      );
+  if (match !== null && !includes(match, false)) throw new DavError(412, "If-Match failed");
+  if (noneMatch !== null && includes(noneMatch, true)) return read ? 304 : 412;
+  if (!match && resource && request.headers.has("If-Unmodified-Since")) {
+    const date = Date.parse(request.headers.get("If-Unmodified-Since")!);
+    if (
+      !Number.isNaN(date) &&
+      Math.floor(Date.parse(resource.modified_at) / 1000) > Math.floor(date / 1000)
+    )
+      throw new DavError(412, "If-Unmodified-Since failed");
+  }
+  if (read && noneMatch === null && resource && request.headers.has("If-Modified-Since")) {
+    const date = Date.parse(request.headers.get("If-Modified-Since")!);
+    if (
+      !Number.isNaN(date) &&
+      Math.floor(Date.parse(resource.modified_at) / 1000) <= Math.floor(date / 1000)
+    )
+      return 304;
+  }
+  return null;
+}
+
+const lockCovers = (lock: Lock, path: string) =>
+  path === lock.path || (lock.depth === "infinity" && withinScope(path, lock.path));
+async function locks(store: Store): Promise<Lock[]> {
+  const result = await store
+    .statement("SELECT * FROM dav_locks WHERE user_id=? AND expires_at>?", store.user, Date.now())
+    .all<Lock>();
+  return result.results;
+}
+function lockXml(lock: Lock, revealToken: boolean) {
+  return `<D:activelock><D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope><D:depth>${lock.depth}</D:depth><D:timeout>Second-${Math.max(0, Math.ceil((lock.expires_at - Date.now()) / 1000))}</D:timeout>${revealToken ? "<D:locktoken><D:href>" + xmlEscape(lock.token) + "</D:href></D:locktoken>" : ""}<D:lockroot><D:href>${xmlEscape(href({ path: lock.path, kind: "file" }))}</D:href></D:lockroot></D:activelock>`;
+}
+
+// Supported If syntax: positive/negative tokens and ETags in OR'd lists, optionally tagged
+// by same-origin resource URLs. Invalid syntax fails closed rather than bypassing locks.
+type IfTerm = { not: boolean; type: "token" | "etag"; value: string };
+type IfList = { path: string; terms: IfTerm[] };
+function parseIf(request: Request, source: string): IfList[] {
+  const value = request.headers.get("If");
+  if (!value) return [];
+  let rest = value.trim(),
+    path = source,
+    tagged = false,
+    untagged = false;
+  const lists: IfList[] = [];
+  while (rest) {
+    const uri = /^<([^<>]+)>\s*/.exec(rest);
+    if (uri) {
+      if (untagged) throw new DavError(400, "Mixed If header forms");
+      tagged = true;
+      try {
+        path = destinationPath(uri[1], new URL(request.url));
+      } catch {
+        throw new DavError(400, "Invalid If resource");
+      }
+      rest = rest.slice(uri[0].length);
+    } else if (!tagged) untagged = true;
+    const list = /^\(([^()]*)\)\s*/.exec(rest);
+    if (!list) throw new DavError(400, "Invalid If header");
+    rest = rest.slice(list[0].length);
+    let terms = list[1].trim();
+    const parsed: IfTerm[] = [];
+    while (terms) {
+      const m = /^(?:(Not)\s+)?(?:<([^<>]+)>|\[([^[\]]+)\])\s*/.exec(terms);
+      if (!m) throw new DavError(400, "Invalid If condition");
+      parsed.push({ not: !!m[1], type: m[2] ? "token" : "etag", value: m[2] ?? m[3] });
+      terms = terms.slice(m[0].length);
+    }
+    if (!parsed.length) throw new DavError(400, "Empty If condition");
+    lists.push({ path, terms: parsed });
+  }
+  return lists;
+}
+
+async function checkedTokens(c: Ctx, store: Store, active: Lock[], path: string) {
+  const result = new Map<string, Set<string>>();
+  const lists = parseIf(c.req.raw, path);
+  for (const target of new Set(lists.map((l) => l.path))) {
+    if (!withinScope(target, c.get("principal").scope))
+      throw new DavError(403, "Forbidden If resource");
+    const resource = await store.get(target);
+    const matching = lists
+      .filter((l) => l.path === target)
+      .filter((l) =>
+        l.terms.every((term) => {
+          const truth =
+            term.type === "etag"
+              ? !!resource && etag(resource) === term.value
+              : active.some((lock) => lock.token === term.value && lockCovers(lock, target));
+          return term.not ? !truth : truth;
+        }),
+      );
+    if (!matching.length) throw new DavError(412, "If condition failed");
+    result.set(
+      target,
+      new Set(
+        matching.flatMap((l) =>
+          l.terms.filter((t) => !t.not && t.type === "token").map((t) => t.value),
+        ),
+      ),
+    );
+  }
+  return result;
+}
+function requireLocks(
+  c: Ctx,
+  active: Lock[],
+  tokens: Map<string, Set<string>>,
+  paths: string[],
+  recursive = false,
+) {
+  for (const lock of active) {
+    const affected = paths.some(
+      (path) => lockCovers(lock, path) || (recursive && withinScope(lock.path, path)),
+    );
+    if (!affected) continue;
+    const permitted =
+      lock.credential_id === c.get("principal").id &&
+      [...tokens].some(([path, set]) => lockCovers(lock, path) && set.has(lock.token));
+    if (!permitted) throw new DavError(423, "Resource locked");
+  }
+}
+
+function valueOf(
+  resource: Resource,
+  name: Name,
+  active: Lock[],
+  credential: string,
+): string | undefined {
+  if (name.uri === DAV) {
+    switch (name.local) {
+      case "resourcetype":
+        return resource.kind === "directory" ? "<D:collection/>" : "";
+      case "displayname":
+        return (
+          property(resource).find((p) => sameName(p, name))?.value ??
+          xmlEscape(resource.path.split("/").pop() || "Davora")
+        );
+      case "creationdate":
+        return resource.created_at;
+      case "getlastmodified":
+        return new Date(resource.modified_at).toUTCString();
+      case "getetag":
+        return xmlEscape(etag(resource));
+      case "getcontentlength":
+        return resource.kind === "file" ? String(resource.size) : undefined;
+      case "getcontenttype":
+        return resource.kind === "file"
+          ? xmlEscape(resource.content_type ?? "application/octet-stream")
+          : undefined;
+      case "supportedlock":
+        return "<D:lockentry><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry>";
+      case "lockdiscovery":
+        return active
+          .filter((l) => lockCovers(l, resource.path))
+          .map((l) => lockXml(l, l.credential_id === credential))
+          .join("");
+    }
+  }
+  return property(resource).find((p) => sameName(p, name))?.value;
+}
+
+async function propfind(c: Ctx, store: Store, resource: Resource, active: Lock[]) {
+  const depth = c.req.header("Depth") ?? "infinity";
+  if (depth === "infinity")
+    return new Response(
+      '<?xml version="1.0"?><D:error xmlns:D="DAV:"><D:propfind-finite-depth/></D:error>',
+      { status: 403, headers: { "Content-Type": "application/xml" } },
+    );
+  if (depth !== "0" && depth !== "1") throw new DavError(400, "Invalid Depth");
+  const document = await parseXml(c.req.raw);
+  if (
+    document &&
+    (!isDav(document, "propfind") || document.children.length < 1 || document.children.length > 2)
+  )
+    throw new DavError(400, "Invalid PROPFIND");
+  const selection = document?.children[0];
+  const include = document?.children[1];
+  if (include && (!selection || !isDav(selection, "allprop") || !isDav(include, "include")))
+    throw new DavError(400, "Invalid PROPFIND include");
+  if (selection && !["allprop", "propname", "prop"].some((n) => isDav(selection, n)))
+    throw new DavError(400, "Invalid PROPFIND selection");
+  const resources = [
+    resource,
+    ...(depth === "1" && resource.kind === "directory" ? await store.children(resource) : []),
+  ];
+  const credential = c.get("principal").id;
+  return multiStatus(
+    resources.map((r) => {
+      const all = [...LIVE.map((local) => ({ uri: DAV, local })), ...property(r)].filter(
+        (n, i, a) => a.findIndex((x) => sameName(x, n)) === i,
+      );
+      const requested =
+        selection && isDav(selection, "prop")
+          ? names(selection.children)
+          : [...all, ...(include ? names(include.children) : [])].filter(
+              (n, i, a) => a.findIndex((x) => sameName(x, n)) === i,
+            );
+      const good: string[] = [],
+        missing: string[] = [];
+      for (const name of requested) {
+        const value = valueOf(r, name, active, credential);
+        if (value === undefined) {
+          if (
+            (selection && isDav(selection, "prop")) ||
+            include?.children.some((n) => sameName(n, name))
+          )
+            missing.push(tag(name));
+        } else good.push(tag(name, selection && isDav(selection, "propname") ? "" : value));
+      }
+      return response(r, [propstat(good, "200 OK"), propstat(missing, "404 Not Found")]);
+    }),
+  );
+}
+
+async function proppatch(c: Ctx, store: Store, resource: Resource, revision: number) {
+  const doc = await parseXml(c.req.raw);
+  if (!doc || !isDav(doc, "propertyupdate") || !doc.children.length)
+    throw new DavError(400, "Invalid PROPPATCH");
+  const updates: { name: Name; value?: string; forbidden: boolean }[] = [];
+  for (const op of doc.children) {
+    if (
+      (!isDav(op, "set") && !isDav(op, "remove")) ||
+      op.children.length !== 1 ||
+      !isDav(op.children[0], "prop")
+    )
+      throw new DavError(400, "Invalid property update");
+    for (const prop of op.children[0].children) {
+      // Text-only dead properties and displayname; reject structured values rather than corrupting XML.
+      const forbidden =
+        (prop.uri === DAV && prop.local !== "displayname") ||
+        prop.attrs.length > 0 ||
+        prop.children.length > 0;
+      updates.push({
+        name: { uri: prop.uri, local: prop.local },
+        value: isDav(op, "set") ? xmlEscape(prop.text) : undefined,
+        forbidden,
+      });
+    }
+  }
+  if (!updates.length) throw new DavError(400, "Empty property update");
+  if (updates.some((u) => u.forbidden))
+    return multiStatus([
+      response(resource, [
+        propstat(
+          updates.filter((u) => u.forbidden).map((u) => tag(u.name)),
+          "403 Forbidden",
+        ),
+        propstat(
+          updates.filter((u) => !u.forbidden).map((u) => tag(u.name)),
+          "424 Failed Dependency",
+        ),
+      ]),
+    ]);
+  let properties = property(resource);
+  for (const update of updates) {
+    properties = properties.filter((p) => !sameName(p, update.name));
+    if (update.value !== undefined) properties.push({ ...update.name, value: update.value });
+  }
+  if (new TextEncoder().encode(JSON.stringify(properties)).byteLength > 32768)
+    throw new DavError(507, "Property storage limit");
+  await store.commit(revision, [
+    store.statement(
+      "UPDATE dav_resources SET properties=?, modified_at=? WHERE user_id=? AND id=?",
+      JSON.stringify(properties),
+      now(),
+      store.user,
+      resource.id,
+    ),
+  ]);
+  return multiStatus([
+    response(resource, [
+      propstat(
+        updates.map((u) => tag(u.name)),
+        "200 OK",
+      ),
+    ]),
+  ]);
+}
+
+function rangeOf(value: string, size: number) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(value);
+  if (!match || (!match[1] && !match[2]) || size === 0) return null;
+  let start: number, end: number;
+  if (!match[1]) {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return null;
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+  }
+  return Number.isSafeInteger(start) &&
+    Number.isSafeInteger(end) &&
+    start >= 0 &&
+    start < size &&
+    end >= start
+    ? { offset: start, length: end - start + 1 }
+    : null;
+}
+async function download(c: Ctx, resource: Resource) {
+  if (resource.kind !== "file") throw new DavError(405, "Use PROPFIND for collections");
+  const headers = new Headers({
+    "Content-Type": resource.content_type ?? "application/octet-stream",
+    "Content-Length": String(resource.size),
+    ETag: etag(resource),
+    "Last-Modified": new Date(resource.modified_at).toUTCString(),
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "private, no-cache",
+    Vary: "Authorization",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Disposition": "attachment",
+    "Content-Security-Policy": "sandbox",
+  });
+  if (checkConditions(c.req.raw, resource, true) === 304) {
+    headers.delete("Content-Length");
+    return new Response(null, { status: 304, headers });
+  }
+  const requested = c.req.method === "GET" ? c.req.header("Range") : undefined;
+  const ifRange = c.req.header("If-Range");
+  const usable =
+    requested &&
+    (!ifRange ||
+      ifRange === etag(resource) ||
+      (!Number.isNaN(Date.parse(ifRange)) &&
+        Math.floor(Date.parse(resource.modified_at) / 1000) <=
+          Math.floor(Date.parse(ifRange) / 1000)));
+  const range = usable ? rangeOf(requested, resource.size) : null;
+  if (usable && !range)
+    return new Response(null, {
+      status: 416,
+      headers: { "Content-Range": "bytes */" + resource.size },
+    });
+  if (range) {
+    headers.set(
+      "Content-Range",
+      `bytes ${range.offset}-${range.offset + range.length - 1}/${resource.size}`,
+    );
+    headers.set("Content-Length", String(range.length));
+  }
+  if (c.req.method === "HEAD") {
+    if (!(await c.env.FILES.head(resource.object_key!)))
+      throw new DavError(503, "Stored object unavailable");
+    return new Response(null, { status: 200, headers });
+  }
+  const object = await c.env.FILES.get(resource.object_key!, range ? { range } : undefined);
+  if (!object) throw new DavError(503, "Stored object unavailable");
+  return new Response(object.body, { status: range ? 206 : 200, headers });
+}
+
+async function put(
+  c: Ctx,
+  store: Store,
+  resource: Resource | null,
+  path: string,
+  revision: number,
+) {
+  if (path === "/" || resource?.kind === "directory")
+    throw new DavError(405, "Cannot replace collection with file");
+  const parent = await store.parent(path);
+  const next = resource ?? store.resource(path, parent, "file");
+  const key = store.user + "/" + id();
+  const length = c.req.header("Content-Length");
+  if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > MAX_FILE))
+    throw new DavError(413, "Upload exceeds 16 MiB");
+  const type = c.req.header("Content-Type") || "application/octet-stream";
+  if (type.length > 200) throw new DavError(400, "Content type too long");
+  if (c.req.header("Content-Range")) throw new DavError(400, "Partial PUT unsupported");
+  await store.stage(key);
+  let stored: R2Object | null;
+  // R2 requires a known-length stream. Buffer only bounded unknown-length requests
+  // and runtimes (such as the Node test proxy) without FixedLengthStream.
+  if (length && Number(length) > 0 && c.req.raw.body && typeof FixedLengthStream !== "undefined") {
+    const stream = new FixedLengthStream(Number(length));
+    const upload = c.req.raw.body.pipeTo(stream.writable);
+    [stored] = await Promise.all([
+      c.env.FILES.put(key, stream.readable, { httpMetadata: { contentType: type } }),
+      upload,
+    ]);
+  } else {
+    const bytes = await readBounded(c.req.raw, MAX_FILE);
+    if (length !== undefined && bytes.byteLength !== Number(length))
+      throw new DavError(400, "Content length mismatch");
+    stored = await c.env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
+  }
+  if (!stored) throw new DavError(503, "Object upload failed");
+  next.object_key = key;
+  next.size = stored.size;
+  next.content_type = type;
+  next.modified_at = now();
+  next.version = id();
+  const operation = resource
+    ? store.statement(
+        "UPDATE dav_resources SET object_key=?,size=?,content_type=?,modified_at=?,version=? WHERE user_id=? AND id=?",
+        key,
+        next.size,
+        type,
+        next.modified_at,
+        next.version,
+        store.user,
+        next.id,
+      )
+    : store.insert(next);
+  await store.commit(revision, [operation, store.touch(parent)], id(), key);
+  return new Response(null, { status: resource ? 204 : 201, headers: { ETag: etag(next) } });
+}
+
+async function relocate(
+  c: Ctx,
+  store: Store,
+  resource: Resource,
+  path: string,
+  revision: number,
+  active: Lock[],
+  tokens: Map<string, Set<string>>,
+) {
+  const move = c.req.method === "MOVE";
+  const dest = destinationPath(c.req.header("Destination")!, new URL(c.req.url));
+  validatePath(dest);
+  if (path === "/" || dest === "/" || withinScope(dest, path) || withinScope(path, dest))
+    throw new DavError(403, "Overlapping source and destination");
+  const depth = c.req.header("Depth") ?? "infinity";
+  if ((move && depth !== "infinity") || (!move && depth !== "infinity" && depth !== "0"))
+    throw new DavError(400, "Invalid Depth");
+  const overwrite = c.req.header("Overwrite") ?? "T";
+  if (overwrite !== "T" && overwrite !== "F") throw new DavError(400, "Invalid Overwrite");
+  const target = await store.get(dest);
+  if (target && overwrite === "F") throw new DavError(412, "Destination exists");
+  const parent = await store.parent(dest);
+  requireLocks(c, active, tokens, [dest], true);
+  requireLocks(c, active, tokens, [parentPath(dest)]);
+  if (move) {
+    requireLocks(c, active, tokens, [path], true);
+    requireLocks(c, active, tokens, [parentPath(path)]);
+  }
+  const members = depth === "0" ? [resource] : await store.members(path);
+  if (target) await store.members(dest);
+  for (const member of members) validatePath(dest + member.path.slice(path.length));
+  const statements: D1PreparedStatement[] = [];
+  if (target) statements.push(store.remove(dest));
+  // A destination lock belongs to its URL and remains on the replaced resource.
+  // Source locks and overwritten descendant locks cease to apply to removed URLs.
+  const clearLocks = (p: string) =>
+    store.statement(
+      "DELETE FROM dav_locks WHERE user_id=? AND (path=? OR substr(path,1,length(?)+1)=?||'/')",
+      store.user,
+      p,
+      p,
+      p,
+    );
+  if (target)
+    statements.push(
+      store.statement(
+        "DELETE FROM dav_locks WHERE user_id=? AND substr(path,1,length(?)+1)=?||'/'",
+        store.user,
+        dest,
+        dest,
+      ),
+    );
+  if (move) {
+    statements.push(
+      store.statement(
+        "UPDATE dav_resources SET path=?||substr(path,length(?)+1),parent_id=CASE WHEN path=? THEN ? ELSE parent_id END WHERE user_id=? AND (path=? OR substr(path,1,length(?)+1)=?||'/')",
+        dest,
+        path,
+        path,
+        parent.id,
+        store.user,
+        path,
+        path,
+        path,
+      ),
+    );
+    statements.push(clearLocks(path), store.touch(await store.get(parentPath(path))));
+  } else {
+    const copied = new Map<string, string>();
+    const copies: Resource[] = [];
+    for (const r of members) {
+      const newId = id();
+      const parentId = r.id === resource.id ? parent.id : copied.get(r.parent_id!);
+      if (!parentId) throw new DavError(503, "Invalid directory hierarchy");
+      copies.push({
+        ...r,
+        id: newId,
+        parent_id: parentId,
+        path: dest + r.path.slice(path.length),
+        created_at: now(),
+        version: id(),
+      });
+      copied.set(r.id, newId);
+    }
+    statements.push(...store.insertMany(copies));
+  }
+  statements.push(store.touch(parent));
+  await store.commit(revision, statements);
+  return new Response(null, { status: target ? 204 : 201 });
+}
+
+async function lock(
+  c: Ctx,
+  store: Store,
+  path: string,
+  resource: Resource | null,
+  revision: number,
+  active: Lock[],
+  tokens: Map<string, Set<string>>,
+) {
+  const timeout = c.req.header("Timeout") ?? "Second-3600";
+  const requested = /^Second-(\d+)/i.exec(timeout);
+  const seconds = requested ? Math.max(1, Math.min(3600, Number(requested[1]))) : 3600;
+  const expires = Date.now() + seconds * 1000;
+  const doc = await parseXml(c.req.raw);
+  let record: Lock;
+  if (!doc) {
+    const existing = active.find(
+      (l) =>
+        l.path === path &&
+        l.credential_id === c.get("principal").id &&
+        tokens.get(path)?.has(l.token),
+    );
+    if (!existing) throw new DavError(412, "Lock refresh requires matching token");
+    record = { ...existing, expires_at: expires };
+    await store.commit(revision, [
+      store.statement(
+        "UPDATE dav_locks SET expires_at=? WHERE user_id=? AND token=?",
+        expires,
+        store.user,
+        record.token,
+      ),
+    ]);
+  } else {
+    if (
+      !isDav(doc, "lockinfo") ||
+      !doc.children.some(
+        (e) =>
+          isDav(e, "lockscope") && e.children.length === 1 && isDav(e.children[0], "exclusive"),
+      ) ||
+      !doc.children.some(
+        (e) => isDav(e, "locktype") && e.children.length === 1 && isDav(e.children[0], "write"),
+      )
+    )
+      throw new DavError(400, "Only exclusive write locks supported");
+    const depth = c.req.header("Depth") ?? "infinity";
+    if (depth !== "0" && depth !== "infinity") throw new DavError(400, "Invalid lock depth");
+    if (
+      active.some((l) => lockCovers(l, path) || (depth === "infinity" && withinScope(l.path, path)))
+    )
+      throw new DavError(423, "Conflicting lock");
+    record = {
+      token: "opaquelocktoken:" + id(),
+      credential_id: c.get("principal").id,
+      path,
+      depth,
+      expires_at: expires,
+    };
+    const statements: D1PreparedStatement[] = [];
+    let uploadKey: string | undefined;
+    if (!resource) {
+      requireLocks(c, active, tokens, [parentPath(path)]);
+      const parent = await store.parent(path);
+      const file = store.resource(path, parent, "file");
+      const key = store.user + "/" + id();
+      uploadKey = key;
+      await store.stage(key);
+      const object = await c.env.FILES.put(key, new Uint8Array(0));
+      if (!object) throw new DavError(503, "Lock resource upload failed");
+      file.object_key = key;
+      file.content_type = "application/octet-stream";
+      statements.push(store.insert(file), store.touch(parent));
+    }
+    statements.push(
+      store.statement(
+        "INSERT INTO dav_locks(token,user_id,credential_id,path,depth,expires_at) VALUES (?,?,?,?,?,?)",
+        record.token,
+        store.user,
+        record.credential_id,
+        path,
+        record.depth,
+        expires,
+      ),
+    );
+    await store.commit(revision, statements, id(), uploadKey);
+  }
+  return new Response(
+    `<?xml version="1.0"?><D:prop xmlns:D="DAV:"><D:lockdiscovery>${lockXml(record, true)}</D:lockdiscovery></D:prop>`,
+    {
+      status: resource ? 200 : 201,
+      headers: {
+        "Content-Type": "application/xml; charset=utf-8",
+        "Lock-Token": "<" + record.token + ">",
+        Timeout: "Second-" + seconds,
+      },
+    },
+  );
+}
+
+export async function handleDav(c: Ctx) {
+  try {
+    const path = c.get("resourcePath");
+    validatePath(path);
+    if (c.req.method === "OPTIONS")
+      return new Response(null, {
+        status: 200,
+        headers: { Allow: METHODS, DAV: "1", "MS-Author-Via": "DAV" },
+      });
+    const store = new Store(c.env.DB, c.get("principal").userId);
+    await store.initialize();
+    const revision = await store.revision();
+    const resource = await store.get(path);
+    const method = c.req.method;
+    const active = await locks(store);
+    const tokens = await checkedTokens(c, store, active, path);
+    if (method === "GET" || method === "HEAD" || method === "PROPFIND") {
+      if (!resource) throw new DavError(404, "Resource not found");
+      if (method === "PROPFIND") return await propfind(c, store, resource, active);
+      return await download(c, resource);
+    }
+    const conditional = checkConditions(c.req.raw, resource);
+    if (conditional) throw new DavError(conditional, "Request precondition failed");
+    if (method === "LOCK") return await lock(c, store, path, resource, revision, active, tokens);
+    if (method === "UNLOCK") {
+      const token = c.req.header("Lock-Token");
+      const existing = active.find(
+        (l) =>
+          l.path === path &&
+          l.credential_id === c.get("principal").id &&
+          token === "<" + l.token + ">",
+      );
+      if (!existing) throw new DavError(409, "Lock token not applicable");
+      await store.commit(revision, [
+        store.statement(
+          "DELETE FROM dav_locks WHERE user_id=? AND token=?",
+          store.user,
+          existing.token,
+        ),
+      ]);
+      return new Response(null, { status: 204 });
+    }
+    if (method === "COPY" || method === "MOVE") {
+      if (!resource) throw new DavError(404, "Source missing");
+      return await relocate(c, store, resource, path, revision, active, tokens);
+    }
+    requireLocks(c, active, tokens, [path], method === "DELETE");
+    if (method === "DELETE" || method === "MKCOL" || (method === "PUT" && !resource))
+      requireLocks(c, active, tokens, [parentPath(path)]);
+    if (method === "PUT") return await put(c, store, resource, path, revision);
+    if (method === "MKCOL") {
+      if (resource) throw new DavError(405, "Resource already exists");
+      if ((await readBounded(c.req.raw, 65536)).length)
+        throw new DavError(415, "MKCOL body unsupported");
+      const parent = await store.parent(path);
+      await store.commit(revision, [
+        store.insert(store.resource(path, parent, "directory")),
+        store.touch(parent),
+      ]);
+      return new Response(null, { status: 201 });
+    }
+    if (method === "DELETE") {
+      if (!resource) throw new DavError(404, "Resource missing");
+      if (path === "/") throw new DavError(403, "Cannot delete root");
+      if (c.req.header("Depth") && c.req.header("Depth") !== "infinity")
+        throw new DavError(400, "DELETE only supports infinity depth");
+      await store.members(path);
+      await store.commit(revision, [
+        store.remove(path),
+        store.statement(
+          "DELETE FROM dav_locks WHERE user_id=? AND (path=? OR substr(path,1,length(?)+1)=?||'/')",
+          store.user,
+          path,
+          path,
+          path,
+        ),
+        store.touch(await store.get(parentPath(path))),
+      ]);
+      return new Response(null, { status: 204 });
+    }
+    if (method === "PROPPATCH") {
+      if (!resource) throw new DavError(404, "Resource missing");
+      return await proppatch(c, store, resource, revision);
+    }
+    return new Response(null, { status: 405, headers: { Allow: METHODS } });
+  } catch (error) {
+    if (error instanceof DavError) return c.text(error.message, error.status as 400);
+    // Never expose storage errors, which can contain database or object identifiers.
+    return c.text("Storage or service unavailable", 503);
+  }
+}

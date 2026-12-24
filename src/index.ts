@@ -2,6 +2,9 @@ import { Hono } from "hono";
 import { admin } from "./auth/admin.ts";
 import { requireDavAccess, type AppEnv } from "./auth/middleware.ts";
 
+import { handleDav } from "./dav/handler.ts";
+import { collectObjects } from "./dav/gc.ts";
+
 const app = new Hono<AppEnv>();
 
 app.get("/ping", (c) => c.text("pong"));
@@ -13,8 +16,12 @@ app.use("*", async (c, next) => {
   return next();
 });
 
-app.all("/dav", (c) => c.json({ error: "WebDAV operations not implemented" }, 501));
-app.all("/dav/*", (c) => c.json({ error: "WebDAV operations not implemented" }, 501));
+app.all("/dav", handleDav);
+app.all("/dav/*", handleDav);
 app.notFound((c) => c.json({ error: "Not found" }, 404));
 
-export default app;
+export default Object.assign(app, {
+  async scheduled(_event: ScheduledController, env: Env) {
+    await collectObjects(env.DB, env.FILES);
+  },
+});

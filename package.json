@@ -17,7 +17,8 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "hono": "5.0.5"
+    "hono": "5.0.5",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
