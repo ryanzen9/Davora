@@ -3,6 +3,7 @@ import type { AppEnv } from "./middleware.ts";
 import { validUsername, secretHash } from "./credentials.ts";
 import { hashPassword, verifyPassword, validPassword } from "./passwords.ts";
 import { readObject } from "./admin.ts";
+import { resources } from "../api/resources.ts";
 import { grants, roots } from "./grants.ts";
 import { accounts } from "./accounts.ts";
 import { personalCredentials, adminCredentials } from "./web-credentials.ts";
@@ -158,3 +159,5 @@ web.route("/", personalCredentials);
 
 web.route("/admin", grants);
 web.route("/", roots);
+
+web.route("/", resources);

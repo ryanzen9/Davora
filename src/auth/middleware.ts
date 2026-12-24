@@ -1,4 +1,5 @@
 import type { Context, Next } from "hono";
+import type { AccessGuard } from "./resource-access.ts";
 import type { WebPrincipal } from "./session.ts";
 import {
   authenticateAdministrator,
@@ -16,6 +17,7 @@ export type AppEnv = {
     resourcePath: string;
     administrator: Administrator;
     webPrincipal: WebPrincipal;
+    operationGuard?: AccessGuard;
   };
 };
 type AppContext = Context<AppEnv>;

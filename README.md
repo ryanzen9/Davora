@@ -152,3 +152,25 @@ Authorization: Basic <username:app-password (base64)>
 - 签发 `/api/v1/credentials` 或管理端凭据时可改用 `resourceId` 取代 `scope`，可选择自己或授权范围内已存在的目录；不能超越用户已有权限。新增网页设备凭据绑定稳定目录 ID，连接信息根据当前路径生成；若目录重命名，使用更新后的连接地址重新挂载。
 
 标准 WebDAV 使用设备持有者用户名和设备密码认证，作用域映射到实际所有者的资源空间。授权降级立即限制写入，撤销/删除目标后原凭据不可用；禁止授权凭据移动、删除、覆盖自身根目录。旧版路径级凭据保持兼容。服务端单条资源读取及 CAS 发布事务均复核凭据权限。跨账号授权暂不开放自定义变更历史 `/api/sync/changes`（避免泄露授权前的旧历史）；普通 WebDAV 刷新仍直接看到最新已提交数据。RYA-10 将以同一权限解析器和文件服务实现管理端 CRUD。
+
+## 管理后台 API：统一文件与目录操作（RYA-10）
+
+管理员与普通用户使用同一套 `/api/v1/resources` 端点，由会话角色和目录授权决定可见范围。省略 parentId 时列出逻辑根节点；指定目录的稳定 ID 列出直接子项。管理员路径包含用户空间名，普通用户授权目录的路径相对于授权根显示，不返回其他用户空间或不可见祖先的信息。
+
+| 方法   | 路径（`/api/v1` 前缀）                                         | 请求及用途                                                                                       |
+| ------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| GET    | `/resources?parentId=&limit=50&sort=name&order=asc&cursor=...` | 根或子目录列表，返回 `directory`、`breadcrumbs`、`items`、`nextCursor`                           |
+| GET    | `/resources/:id`                                               | 返回 `resource` 元数据                                                                           |
+| POST   | `/resources`                                                   | JSON `{ "parentId": "...", "name": "Documents" }`，新建目录                                      |
+| PATCH  | `/resources/:id`                                               | JSON `{ "name": "new-name", "parentId": "...", "overwrite": false }`，重命名或移动，至少改变一项 |
+| DELETE | `/resources/:id`                                               | 删除可写资源，不允许删除根                                                                       |
+| POST   | `/resources/:id/copy`                                          | JSON `{ "parentId": "...", "name": "copy", "overwrite": false }`，复制                           |
+| POST   | `/resources/upload?parentId=...&name=...`                      | 原始请求体上传新文件，不覆盖已有文件                                                             |
+| GET    | `/resources/:id/content`                                       | 下载文件，支持 Range/ETag 条件                                                                   |
+| PUT    | `/resources/:id/content`                                       | 原始请求体覆盖文件，使用当前 ETag                                                                |
+
+资源对象：`id`、`parentId`（根为 null）、`name`、`path`、`kind`、`size`、`contentType`、`createdAt`、`modifiedAt`、`etag`、`permission`。`sort` 支持 `name` / `modifiedAt` / `size`，`order` 为 asc/desc，limit 1–100，分页游标须沿用原目录与排序方式，目录变更后可重新刷新。默认 `overwrite=false`，更新、移动和删除必须提供 `If-Match`（缺失 428、旧版本 412）；新上传使用 `If-None-Match: *`。修改成功沿用原 WebDAV 201/204，前端应刷新列表/详情。只读操作越权返回 403，未授权资源 ID 返回 404。错误为 JSON `{ "error": "..." }`，下载正文除外。
+
+REST 不另建文件存储层，直接调用相同 WebDAV 核心 handler，复用 D1 CAS、R2、锁、变更历史和垃圾回收。REST 操作同时复核会话、角色、授权根、来源和目的资源 ID/路径；并发移动或撤销不能把旧路径操作应用到新资源。网页修改不会绕过设备锁。移动和复制当前仅支持同一个真实资源空间（跨空间返回 409；不能混合用户所有权/配额）。现有 16 MiB 单文件、80 递归成员限制保持不变。
+
+集成测试覆盖 Unicode 目录、分页、上传/下载/复制/移动/删除、管理员全局访问、普通用户与共享授权、锁和 ETag，以及 REST 与 WebDAV 双向可见性及变更历史。
