@@ -14,7 +14,8 @@
     "build": "wrangler deploy --dry-run --outdir dist",
     "check": "oxfmt --check . && bun run lint && bun run typecheck && bun run test && bun run build",
     "deploy": "node scripts/deploy.mjs",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test:https": "node scripts/test-management-https.mjs"
   },
   "dependencies": {
     "hono": "5.0.5",
