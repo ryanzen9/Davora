@@ -8,7 +8,7 @@
     "cf-typegen": "wrangler types",
     "typecheck": "bun run cf-typegen && tsc --noEmit",
     "format": "oxfmt --write .",
-    "lint": "oxlint src test scripts",
+    "lint": "oxlint src test scripts && oxlint web/src --ignore-pattern \"web/src/components/ui/**\" --ignore-pattern \"web/src/lib/api/schema.d.ts\" --ignore-pattern \"web/src/hooks/use-mobile.ts\" --ignore-pattern \"web/src/lib/utils.ts\"",
     "test": "node --test test/*.test.ts",
     "test:watch": "node --test --watch test/*.test.ts",
     "build": "wrangler deploy --dry-run --outdir dist",

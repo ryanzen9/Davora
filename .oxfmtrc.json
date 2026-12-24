@@ -4,6 +4,12 @@
     "bun.lock",
     "wrangler.production.json",
     "dist/**",
-    ".wrangler/**"
+    ".wrangler/**",
+    "web/bun.lock",
+    "web/dist/**",
+    "web/src/lib/api/schema.d.ts",
+    "web/src/components/ui/**",
+    "web/src/hooks/use-mobile.ts",
+    "web/src/lib/utils.ts"
   ]
 }
