@@ -1,6 +1,6 @@
 # Davora
 
-基于 Hono 和 Cloudflare Workers 的 WebDAV 服务。当前版本在 [RYA-2](https://linear.app/ryanzeng/issue/RYA-2/initialize-davora-project) 工程初始化的基础上加入 [RYA-3](https://linear.app/ryanzeng/issue/RYA-3/implement-authentication-and-access-authorization) 身份认证与访问授权。RYA-4 已实现核心 WebDAV 文件与目录操作，RYA-5 完善在线多端一致性与变更历史。Finder 真实读写验收由 RYA-6 跟踪；Web 管理界面、RFC 6578 及离线同步尚未实现。
+基于 Hono 和 Cloudflare Workers 的 WebDAV 服务。当前版本在 [RYA-2](https://linear.app/ryanzeng/issue/RYA-2/initialize-davora-project) 工程初始化的基础上加入 [RYA-3](https://linear.app/ryanzeng/issue/RYA-3/implement-authentication-and-access-authorization) 身份认证与访问授权。RYA-4 已实现核心 WebDAV 文件与目录操作，RYA-5 完善在线多端一致性与变更历史。Finder 真实读写验收由 RYA-6 跟踪；React Web 管理界面使用相同 HTTPS Origin 接入现有管理 API；RFC 6578 及离线同步尚未实现。
 
 ## 本地开发
 
@@ -8,11 +8,11 @@
 
 ```sh
 bun install --frozen-lockfile
-bun run cf-typegen
+bunx wrangler d1 migrations apply DB --local
 bun run dev
 ```
 
-访问 [GET /ping](http://localhost:8787/ping) 应返回纯文本 `pong`。此接口不查询存储。Wrangler 在本地模拟 D1（`DB`，元数据）和 R2（`FILES`，文件内容），状态保存在 `.wrangler/state`，无需生产凭据。
+打开 Wrangler 输出的本地 HTTPS 地址（例如 https://127.0.0.1:8787/），首次访问创建管理员；之后登录管理文件。访问 [GET /ping](https://127.0.0.1:8787/ping) 应返回纯文本 `pong`。本地 HTTPS 使用开发证书，只在本机测试环境确认 HTTPS 警告，不要为真实部署忽略证书验证。此接口不查询存储。Wrangler 在本地模拟 D1（`DB`，元数据）和 R2（`FILES`，文件内容），状态保存在 `.wrangler/state`，无需生产凭据。
 
 | 命令                 | 用途                                                     |
 | -------------------- | -------------------------------------------------------- |
@@ -118,7 +118,7 @@ Authorization: Basic <username:app-password (base64)>
 
 新 API 只接受 HTTPS，修改类请求必须有与请求 URL 完全一致的 `Origin`，同源浏览器自动发送；命令行联调须显式添加该头。登录/初始化请求 JSON 受 8 KiB 限制；用户名规则同既有 API，密码至少 12 个字符且最多 256 UTF-8 字节。账户密码采用带随机盐的 scrypt（N=32768、r=8、p=3），与设备凭据完全分离；会话随机 256 位、服务端仅保存 SHA-256 摘要，默认 12 小时过期，Cookie 为 `Secure; HttpOnly; SameSite=Strict`，禁用账号或修改密码会使旧会话失效。登录和初始化具有 D1 分钟窗口的 IP/账号联合尝试限制；生产仍建议配置 Cloudflare 边缘限流及评估 Worker CPU 配额。响应禁止缓存且不返回密码或会话摘要。每天计划任务清理过期会话与旧限流记录。
 
-前端与业务 API 必须共享同一个账号角色模型。P0 的用户管理、目录授权、统一资源 REST API 和系统状态将由 RYA-8 至 RYA-12 实现；目前未提供网页界面。密码的初始化/登录在真实本地 HTTPS Worker 验证通过，未部署生产。
+前端与业务 API 共享同一个账号和角色模型。RYA-8 至 RYA-12 实现用户管理、目录授权、统一资源 REST API、系统状态；React 前端在 RYA-14 至 RYA-17 接入这些接口。部署时使用 Workers Static Assets，同源 Cookie，无需将管理 token 提供给浏览器。
 
 ## 管理后台 API：用户管理与设备凭据（RYA-8）
 
@@ -210,4 +210,4 @@ bun run test:https
 
 第二个命令在临时目录应用所有迁移、启动仅监听 127.0.0.1 的 HTTPS Wrangler，使用测试自签证书和合成用户/文件验证初始化、角色、目录授权、REST/DAV 双向写读、并发条件、配额、审计与撤销，退出时停止 Worker 并删除临时存储；不改系统证书信任、不接触云端账户或真实数据。升级测试使用代表性的旧 D1/R2 记录，核验资源 ID、ETag、文件内容、既有 DAV 凭据和用量迁移。
 
-本阶段只提供后台 API，不包含 Web 页面实现或生产部署。实际 Finder 挂载读写仍由 RYA-6 验证；当前 16 MiB 上传、80 递归成员限制和同空间移动/复制限制保留，跨账号授权自有变更历史还未开放。回收站、历史版本、搜索、2FA、公开注册、备份及高级告警属于后续阶段。
+Web 管理页面与后台 API 同源，开发与验收在本地隔离存储环境运行；生产发布仍需手动执行。实际 Finder 挂载读写仍由 RYA-6 验证；当前 16 MiB 上传、80 递归成员限制和同空间移动/复制限制保留，跨账号授权自有变更历史还未开放。回收站、历史版本、搜索、2FA、公开注册、备份及高级告警属于后续阶段。

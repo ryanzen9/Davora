@@ -1,32 +1,36 @@
-# Davora web — mock prototype (RYA-13)
+# Davora web — live management UI
 
-A React/Vite implementation of the [Davora V1 frontend design](https://linear.app/ryanzeng/document/davora-前端设计规范与技术选型-v1-89876154fdd7). **This is a local-only mock review build, not the production management application.** No REST/WebDAV requests, passwords, actual binary uploads, persistent accounts, or deployment are involved.
+React/Vite implementation of the [Davora V1 frontend design](https://linear.app/ryanzeng/document/davora-前端设计规范与技术选型-v1-89876154fdd7), using the existing management REST API over the same HTTPS origin. shadcn Nova/Radix primitives, Neutral light/dark token system, Geist, Lucide and Bento work areas remain the UI foundation.
 
-## Run
+## Local live development
 
-From the repository root:
+From the repository root (not `web/`):
 
 ```sh
-cd web
 bun install --frozen-lockfile
+bunx wrangler d1 migrations apply DB --local
 bun run dev
 ```
 
-Open the loopback URL printed by Vite. The Files page starts in the mock administrator's own directory; use the All directories breadcrumb to see the global roots. The account menu switches between the administrator and an ordinary member with one read-only directory grant, toggles theme and resets all mock data. The Users and System routes redirect to Files when previewing the member.
+The root dev script installs the locked frontend dependencies, builds the static files and starts the local Worker with HTTPS. Open the printed HTTPS URL. The local Worker uses only local D1/R2; do not use production credentials or ignore certificate warnings outside the isolated localhost development environment. Initialize the first administrator or sign in. Once signed in, the server's role and capabilities choose the visible menu. Ordinary users only see authorized files and their personal account menu. The independent mock fixtures remain only as contract-shaped regression-test inputs, not production runtime state.
 
-## Contract
+No browser storage holds credentials, tokens or file data. HttpOnly/Secure/SameSite session cookies are created and revoked by the server. Password changes invalidate sessions. The frontend uses the existing API role and directory checks; UI visibility is not authorization. New WebDAV credentials display their secret only once, in ephemeral UI state.
 
-`src/lib/api/schema.d.ts` is generated directly from `../docs/openapi.json`; do not hand-edit it. `src/lib/api/mock.ts` imports its schemas and response types, and the list projections return generated response types. Client-only category/navigation and local workspace state are not backend models. `bun run generate:api` regenerates, and `bun run check:api` fails if the schema changes without regeneration.
+## Contract and boundaries
 
-- Files: mock classification across authorized fixtures, sorting, directory navigation, right-click/action menus, selected-item details, local create/rename/copy/move/delete, and upload metadata only (16 MiB limit). Download is intentionally a mock feedback action; no file bytes are stored. Cross-space relocation and read-only writes are rejected.
-- Users: account table, create mock ordinary users, enable/disable, quotas, access and device lists; grant editing, password changes and credential generation are future API work.
-- System: contract-shaped status, logical metrics and audit fixtures. Values are local examples, not live service health.
-- All mutations reset on refresh or reset command, except the harmless theme preference and official sidebar layout cookie. The preview role is not an authentication mechanism. The mock screens must not be served as production management UI.
+`src/lib/api/schema.d.ts` is generated directly from `../docs/openapi.json`; do not hand-edit it. `bun run generate:api` regenerates and `bun run check:api` verifies drift. `openapi-fetch` is the typed management API client. Binary transfer uses same-origin browser requests rather than JSON; server enforces 16 MiB and existing same-space/ETag restrictions. The existing API lists one directory at a time; file type quick filters apply only to the loaded directory page, not a global index (no global category-query API yet). A separate backend category endpoint is future work.
+
+Routes `/`, `/files`, `/users`, `/system` are served as SPA navigation; `/api`, `/api/*`, `/dav`, `/dav/*`, `/ping` are Worker-first. Deployment still requires an explicitly triggered production workflow and applied D1 migrations.
 
 ## Verify
 
 ```sh
+cd web
+bun install --frozen-lockfile
 bun run check
+cd ..
+bun run check
+bun run test:https
 ```
 
-Checks generated contract drift, TypeScript, mock behavior and production Vite build. Official shadcn Nova/Radix primitives are generated in `src/components/ui/`; theme overrides live in `src/index.css` rather than modifying primitives. Backend and frontend stay independent; Workers Static Assets integration is intentionally deferred until the real API integration is designed.
+The HTTPS smoke tests use synthetic accounts and throwaway local D1/R2. They check the real management endpoints and confirm frontend navigation does not shadow API/WebDAV routes.

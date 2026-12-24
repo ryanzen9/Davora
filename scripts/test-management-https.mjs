@@ -119,7 +119,7 @@ try {
   const unknown = await call("GET", api + "/not-a-route", {
     headers: { Accept: "text/html", "Sec-Fetch-Mode": "navigate" },
   });
-  assert.equal(unknown.status, 404);
+  assert.ok([401, 404].includes(unknown.status), "Unknown API route must not fall back to SPA");
   assert.doesNotMatch(unknown.headers["content-type"] ?? "", /text\/html/);
   checked(
     await call("GET", "/dav/nonexistent", {
