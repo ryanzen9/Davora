@@ -119,3 +119,23 @@ Authorization: Basic <username:app-password (base64)>
 新 API 只接受 HTTPS，修改类请求必须有与请求 URL 完全一致的 `Origin`，同源浏览器自动发送；命令行联调须显式添加该头。登录/初始化请求 JSON 受 8 KiB 限制；用户名规则同既有 API，密码至少 12 个字符且最多 256 UTF-8 字节。账户密码采用带随机盐的 scrypt（N=32768、r=8、p=3），与设备凭据完全分离；会话随机 256 位、服务端仅保存 SHA-256 摘要，默认 12 小时过期，Cookie 为 `Secure; HttpOnly; SameSite=Strict`，禁用账号或修改密码会使旧会话失效。登录和初始化具有 D1 分钟窗口的 IP/账号联合尝试限制；生产仍建议配置 Cloudflare 边缘限流及评估 Worker CPU 配额。响应禁止缓存且不返回密码或会话摘要。每天计划任务清理过期会话与旧限流记录。
 
 前端与业务 API 必须共享同一个账号角色模型。P0 的用户管理、目录授权、统一资源 REST API 和系统状态将由 RYA-8 至 RYA-12 实现；目前未提供网页界面。密码的初始化/登录在真实本地 HTTPS Worker 验证通过，未部署生产。
+
+## 管理后台 API：用户管理与设备凭据（RYA-8）
+
+以下接口使用 RYA-7 的网页会话，`/api/v1/admin/*` 仅管理员可以访问。新创建账号固定为普通用户 (`user`)，并在同一写入事务初始化根目录。无需向浏览器提供 `DAVORA_ADMIN_TOKEN`。
+
+| 方法       | 路径（`/api/v1` 前缀）                       | 用途                                                                               |
+| ---------- | -------------------------------------------- | ---------------------------------------------------------------------------------- |
+| GET        | `/admin/users?limit=50&cursor=...`           | 按用户名分页，返回 `users` / `nextCursor`                                          |
+| POST       | `/admin/users`                               | `{ "username": "alice", "password": "..." }` 创建普通用户                          |
+| GET        | `/admin/users/:id`                           | 用户详情与角色、创建和禁用时间                                                     |
+| PATCH      | `/admin/users/:id`                           | `{ "disabled": true }` 禁用，false 启用，保护最后一名管理员                        |
+| POST       | `/admin/users/:id/reset-password`            | `{ "password": "..." }` 重置普通账号密码并使旧会话失效                             |
+| GET        | `/credentials`                               | 当前用户的读/写设备凭据元数据                                                      |
+| POST       | `/credentials`                               | `{ "scope": "/", "label": "Mac", "permission": "write" }` 在已存在目录签发设备密码 |
+| DELETE     | `/credentials/:id`                           | 撤销当前用户的指定设备密码                                                         |
+| GET        | `/connection-info?credentialId=...`          | 获取用户名、授权目录、权限和挂载 URL，不返回密码                                   |
+| GET / POST | `/admin/users/:id/credentials`               | 管理员查询或签发指定用户读/写凭据                                                  |
+| DELETE     | `/admin/users/:id/credentials/:credentialId` | 管理员撤销指定用户凭据                                                             |
+
+签发成功仅一次返回 `credential.secret`，后续列表不包含密钥或其摘要。重置网页账户密码不会更改独立 DAV 密码；账号禁用时网页及 DAV 访问均失败，重新启用后旧网页会话仍不可用，尚未撤销的设备凭据仍有效。个人接口不会签发或管理高权限 `manage` 类型旧凭据。跨用户的目录授权由 RYA-9 继续实现。
