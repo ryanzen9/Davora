@@ -528,7 +528,7 @@ export function FilesPage() {
                 <span className="text-sm font-medium">{c.label}</span>
                 <span className="text-xs text-muted-foreground">
                   {countsQuery.isSuccess
-                    ? `${countsQuery.data[c.id]} files`
+                    ? `${countsQuery.data[c.id]} ${countsQuery.data[c.id] === 1 ? "file" : "files"}`
                     : countsQuery.isPending
                       ? "Loading…"
                       : "Count unavailable"}

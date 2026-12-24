@@ -11,7 +11,13 @@ import { api, ApiError, errorMessage, expectData, expectOk } from "@/lib/api/cli
 import type { SessionUser } from "@/lib/api/types";
 import { useTheme } from "@/lib/theme";
 
-export function AuthGate({ children, onLogin }: { children: ReactNode; onLogin: () => void }) {
+export function AuthGate({
+  children,
+  onLogin,
+}: {
+  children: ReactNode;
+  onLogin: () => void | Promise<void>;
+}) {
   const queryClient = useQueryClient();
   const [phase, setPhase] = useState<"checking" | "setup" | "login" | "failed" | "ready">(
     "checking",
@@ -127,7 +133,7 @@ export function AuthGate({ children, onLogin }: { children: ReactNode; onLogin: 
       if (me.id !== user.id) throw new Error("Session could not be verified.");
       await queryClient.cancelQueries();
       queryClient.clear();
-      onLogin();
+      await onLogin();
       setSession(me);
       setPhase("ready");
     } catch (error) {
