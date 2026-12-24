@@ -98,3 +98,24 @@ Authorization: Basic <username:app-password (base64)>
 - 这不是 RFC 6578 `REPORT sync-collection` 或标准 sync-token。标准增量同步、游标过期保留策略和自动离线冲突合并留待后续迭代。Finder 原生读写仍需 [RYA-6](https://linear.app/ryanzeng/issue/RYA-6) 验收。
 
 参考：[RFC 9110 HTTP 条件请求](https://www.rfc-editor.org/rfc/rfc9110.html#name-preconditions)、[RFC 6578 WebDAV Collection Synchronization](https://www.rfc-editor.org/rfc/rfc6578.html)、[Cloudflare D1 重试与写入超时](https://developers.cloudflare.com/d1/best-practices/retry-queries/)。
+
+## 管理后台 API：实例初始化与网页认证（RYA-7）
+
+应用 `0004_accounts.sql` 后，访问 `/api/v1/setup/status` 查询实例初始化状态。首次 `POST /api/v1/setup` 提交用户名和密码，成功返回 201、管理员信息和 HttpOnly 会话 Cookie。与旧版根管理令牌不同，网页登录无需额外初始化密钥。
+
+**部署安全**：首次初始化没有密钥，因此公开网络上的任何人均可能抢先完成初始化。请在受限网络或临时访问限制下完成初始化再开放服务；升级已有数据的实例同样适用。初始化状态为数据库中的永久单例，不会因账号退出、禁用或密码变更而重新开放初始化。旧账号、WebDAV 凭据、资源 ID 和内容保留，未设置账户密码的旧账号不可直接网页登录；后续 RYA-8 提供账户密码设置/重置。用户名碰撞不自动接管旧账号。
+
+所有新用户在创建事务内自动获得独立根目录，旧用户缺失的根也会在迁移时补齐。既有 WebDAV app password 及 `/api/admin` 令牌接口保持兼容，且不能通过旧接口禁用唯一的管理员。
+
+| 方法  | 路径                    | 用途                                                                              |
+| ----- | ----------------------- | --------------------------------------------------------------------------------- |
+| GET   | `/api/v1/setup/status`  | 返回 `{ "initialized": false }` 或 true                                           |
+| POST  | `/api/v1/setup`         | 一次性创建管理员，JSON `{ "username": "ryan", "password": "..." }`                |
+| POST  | `/api/v1/auth/login`    | 登录（相同 JSON 结构）                                                            |
+| GET   | `/api/v1/auth/me`       | 查询当前账号、角色及菜单能力                                                      |
+| PATCH | `/api/v1/auth/password` | JSON `{ "currentPassword": "...", "newPassword": "..." }`，成功后所有现有会话失效 |
+| POST  | `/api/v1/auth/logout`   | 撤销当前会话，清除 Cookie                                                         |
+
+新 API 只接受 HTTPS，修改类请求必须有与请求 URL 完全一致的 `Origin`，同源浏览器自动发送；命令行联调须显式添加该头。登录/初始化请求 JSON 受 8 KiB 限制；用户名规则同既有 API，密码至少 12 个字符且最多 256 UTF-8 字节。账户密码采用带随机盐的 scrypt（N=32768、r=8、p=3），与设备凭据完全分离；会话随机 256 位、服务端仅保存 SHA-256 摘要，默认 12 小时过期，Cookie 为 `Secure; HttpOnly; SameSite=Strict`，禁用账号或修改密码会使旧会话失效。登录和初始化具有 D1 分钟窗口的 IP/账号联合尝试限制；生产仍建议配置 Cloudflare 边缘限流及评估 Worker CPU 配额。响应禁止缓存且不返回密码或会话摘要。每天计划任务清理过期会话与旧限流记录。
+
+前端与业务 API 必须共享同一个账号角色模型。P0 的用户管理、目录授权、统一资源 REST API 和系统状态将由 RYA-8 至 RYA-12 实现；目前未提供网页界面。密码的初始化/登录在真实本地 HTTPS Worker 验证通过，未部署生产。

@@ -37,7 +37,7 @@ function canManage(
   );
 }
 
-async function readObject(c: AdminContext): Promise<Record<string, unknown> | null> {
+export async function readObject(c: AdminContext): Promise<Record<string, unknown> | null> {
   const maxBytes = 8192;
   if (Number(c.req.header("Content-Length") ?? 0) > maxBytes) return null;
   const reader = c.req.raw.body?.getReader();
@@ -88,11 +88,11 @@ admin.post("/users", async (c) => {
   if (!body || !validUsername(body.username)) return c.json({ error: "Invalid username" }, 400);
   const id = crypto.randomUUID();
   const result = await c.env.DB.prepare(
-    "INSERT INTO users(id, username) VALUES (?, ?) ON CONFLICT(username) DO NOTHING",
+    "INSERT INTO users(id, username) VALUES (?, ?) ON CONFLICT(username) DO NOTHING RETURNING id",
   )
     .bind(id, body.username)
-    .run();
-  if (result.meta.changes !== 1) return c.json({ error: "Username already exists" }, 409);
+    .first();
+  if (!result) return c.json({ error: "Username already exists" }, 409);
   return c.json({ id, username: body.username }, 201);
 });
 
@@ -101,10 +101,23 @@ admin.patch("/users/:userId", async (c) => {
   const body = await readObject(c);
   if (!body || typeof body.disabled !== "boolean")
     return c.json({ error: "Invalid disabled flag" }, 400);
-  const result = await c.env.DB.prepare("UPDATE users SET disabled_at = ? WHERE id = ?")
-    .bind(body.disabled ? new Date().toISOString() : null, c.req.param("userId"))
-    .run();
-  if (result.meta.changes !== 1) return c.json({ error: "User not found" }, 404);
+  const result = await c.env.DB.prepare(
+    "UPDATE users SET disabled_at = ? WHERE id = ? AND (role <> 'admin' OR ? = 0 OR EXISTS (SELECT 1 FROM users WHERE role='admin' AND disabled_at IS NULL AND id<>?)) RETURNING id",
+  )
+    .bind(
+      body.disabled ? new Date().toISOString() : null,
+      c.req.param("userId"),
+      body.disabled ? 1 : 0,
+      c.req.param("userId"),
+    )
+    .first();
+  if (!result) {
+    if (
+      await c.env.DB.prepare("SELECT id FROM users WHERE id=?").bind(c.req.param("userId")).first()
+    )
+      return c.json({ error: "Cannot disable the last administrator" }, 409);
+    return c.json({ error: "User not found" }, 404);
+  }
   return c.json({ disabled: body.disabled });
 });
 
