@@ -105,6 +105,10 @@ export function AuthGate({ children, onLogin }: { children: ReactNode; onLogin: 
       window.removeEventListener("focus", revalidate);
     };
   }, [session, clearSession, queryClient]);
+  useEffect(() => {
+    if (phase !== "ready")
+      document.title = phase === "setup" ? "Davora | Setup" : "Davora | Sign in";
+  }, [phase]);
   async function authenticate(username: string, password: string) {
     try {
       const result =

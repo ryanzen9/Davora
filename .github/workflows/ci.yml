@@ -24,6 +24,7 @@ jobs:
           bun-version: 1.3.13
       - run: bun install --frozen-lockfile
       - run: bun run check
+      - run: node scripts/test-management-https.mjs
 
   web-check:
     runs-on: ubuntu-latest
