@@ -16,7 +16,9 @@ import { Workspace } from "@/components/layout/workspace";
 import { useSession } from "@/lib/api/session";
 import { AuthGate } from "@/features/auth/auth-gate";
 import type { Category } from "@/lib/api/types";
-import { FilesPage } from "@/features/files/files";
+const FilesPage = lazy(() =>
+  import("@/features/files/files").then((m) => ({ default: m.FilesPage })),
+);
 const UsersPage = lazy(() =>
   import("@/features/users/users").then((m) => ({ default: m.UsersPage })),
 );
@@ -52,7 +54,11 @@ const filesRoute = createRoute({
       ? (search.category as Category)
       : undefined,
   }),
-  component: FilesPage,
+  component: () => (
+    <Suspense fallback={<PageSkeleton />}>
+      <FilesPage />
+    </Suspense>
+  ),
 });
 const usersRoute = createRoute({
   getParentRoute: () => rootRoute,

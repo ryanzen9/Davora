@@ -14,7 +14,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useTheme } from "@/lib/theme";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, lazy, Suspense, type CSSProperties } from "react";
 import {
   Sidebar,
   SidebarContent,
@@ -45,7 +45,9 @@ import { api, expectData, errorMessage } from "@/lib/api/client";
 import { useQuery } from "@tanstack/react-query";
 import { formatBytes } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AccountDialog } from "@/features/account/account";
+const AccountDialog = lazy(() =>
+  import("@/features/account/account").then((m) => ({ default: m.AccountDialog })),
+);
 import { toast } from "sonner";
 
 export function Workspace() {
@@ -240,7 +242,11 @@ function WorkspaceContent() {
         </header>
         <Outlet />
       </main>
-      <AccountDialog open={account} onOpenChange={setAccount} />
+      {account && (
+        <Suspense fallback={null}>
+          <AccountDialog open={account} onOpenChange={setAccount} />
+        </Suspense>
+      )}
     </>
   );
 }
