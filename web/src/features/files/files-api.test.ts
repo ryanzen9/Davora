@@ -26,9 +26,18 @@ const fileResource: Resource = {
   permission: "write",
 };
 describe("live files adapter", () => {
-  test("page categories distinguish directories and common file types", () => {
+  test("category icons distinguish directories and common file types", () => {
     expect(categoryOf({ ...fileResource, kind: "directory" })).toBeNull();
     expect(categoryOf(fileResource)).toBe("documents");
+    expect(categoryOf({ ...fileResource, name: "wrong.png", contentType: "video/mp4" })).toBe(
+      "videos",
+    );
+    expect(
+      categoryOf({ ...fileResource, name: "photo.JPG", contentType: "application/octet-stream" }),
+    ).toBe("images");
+    expect(categoryOf({ ...fileResource, name: "report", contentType: "application/pdf" })).toBe(
+      "documents",
+    );
     expect(categoryOf({ ...fileResource, name: "photograph", contentType: "image/jpeg" })).toBe(
       "images",
     );

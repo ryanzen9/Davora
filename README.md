@@ -157,19 +157,23 @@ Authorization: Basic <username:app-password (base64)>
 
 管理员与普通用户使用同一套 `/api/v1/resources` 端点，由会话角色和目录授权决定可见范围。省略 parentId 时列出逻辑根节点；指定目录的稳定 ID 列出直接子项。管理员路径包含用户空间名，普通用户授权目录的路径相对于授权根显示，不返回其他用户空间或不可见祖先的信息。
 
-| 方法   | 路径（`/api/v1` 前缀）                                         | 请求及用途                                                                                       |
-| ------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| GET    | `/resources?parentId=&limit=50&sort=name&order=asc&cursor=...` | 根或子目录列表，返回 `directory`、`breadcrumbs`、`items`、`nextCursor`                           |
-| GET    | `/resources/:id`                                               | 返回 `resource` 元数据                                                                           |
-| POST   | `/resources`                                                   | JSON `{ "parentId": "...", "name": "Documents" }`，新建目录                                      |
-| PATCH  | `/resources/:id`                                               | JSON `{ "name": "new-name", "parentId": "...", "overwrite": false }`，重命名或移动，至少改变一项 |
-| DELETE | `/resources/:id`                                               | 删除可写资源，不允许删除根                                                                       |
-| POST   | `/resources/:id/copy`                                          | JSON `{ "parentId": "...", "name": "copy", "overwrite": false }`，复制                           |
-| POST   | `/resources/upload?parentId=...&name=...`                      | 原始请求体上传新文件，不覆盖已有文件                                                             |
-| GET    | `/resources/:id/content`                                       | 下载文件，支持 Range/ETag 条件                                                                   |
-| PUT    | `/resources/:id/content`                                       | 原始请求体覆盖文件，使用当前 ETag                                                                |
+| 方法   | 路径（`/api/v1` 前缀）                                                    | 请求及用途                                                                                       |
+| ------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| GET    | `/resources?parentId=&limit=50&sort=name&order=asc&cursor=...`            | 根或子目录列表，返回 `directory`、`breadcrumbs`、`items`、`nextCursor`                           |
+| GET    | `/resources/categories`                                                   | 当前会话授权范围内四类文件的精确去重数量（`counts`）                                             |
+| GET    | `/resources/categories/:category?limit=50&sort=name&order=asc&cursor=...` | 跨可见目录分页返回对应类别的文件；`directory=null`、`breadcrumbs=[]`                             |
+| GET    | `/resources/:id`                                                          | 返回 `resource` 元数据                                                                           |
+| POST   | `/resources`                                                              | JSON `{ "parentId": "...", "name": "Documents" }`，新建目录                                      |
+| PATCH  | `/resources/:id`                                                          | JSON `{ "name": "new-name", "parentId": "...", "overwrite": false }`，重命名或移动，至少改变一项 |
+| DELETE | `/resources/:id`                                                          | 删除可写资源，不允许删除根                                                                       |
+| POST   | `/resources/:id/copy`                                                     | JSON `{ "parentId": "...", "name": "copy", "overwrite": false }`，复制                           |
+| POST   | `/resources/upload?parentId=...&name=...`                                 | 原始请求体上传新文件，不覆盖已有文件                                                             |
+| GET    | `/resources/:id/content`                                                  | 下载文件，支持 Range/ETag 条件                                                                   |
+| PUT    | `/resources/:id/content`                                                  | 原始请求体覆盖文件，使用当前 ETag                                                                |
 
 资源对象：`id`、`parentId`（根为 null）、`name`、`path`、`kind`、`size`、`contentType`、`createdAt`、`modifiedAt`、`etag`、`permission`。`sort` 支持 `name` / `modifiedAt` / `size`，`order` 为 asc/desc，limit 1–100，分页游标须沿用原目录与排序方式，目录变更后可重新刷新。默认 `overwrite=false`，更新、移动和删除必须提供 `If-Match`（缺失 428、旧版本 412）；新上传使用 `If-None-Match: *`。修改成功沿用原 WebDAV 201/204，前端应刷新列表/详情。只读操作越权返回 403，未授权资源 ID 返回 404。错误为 JSON `{ "error": "..." }`，下载正文除外。
+
+文件分类（RYA-18）支持 `images`、`videos`、`documents`、`other`。优先识别图片、视频与常见文档 MIME（含 PDF、Office、ODF、JSON/XML），不识别的类型再按文件名扩展名（不区分大小写）识别，其余归为 other；文件夹不计入结果。管理员可查看所有空间，普通用户仅查看自己的空间和有效授权目录；同一文件命中多条授权时只计一次，优先写权限、再选最深授权根，路径/权限与单文件详情一致。分类查询和计数都在单条 D1 SQL 中复核会话、角色、授权及文件当前路径，不另建索引缓存、不遍历客户端目录、不读取 R2 内容。游标必须保持类别、排序字段与排序方向不变；计数是查询时刻的精确元数据快照，超大空间可能增加 D1 读取开销。分类是平铺视图，新建和上传请进入具体目录；其余文件操作仍以当前 ID、权限及 ETag 为准。
 
 REST 不另建文件存储层，直接调用相同 WebDAV 核心 handler，复用 D1 CAS、R2、锁、变更历史和垃圾回收。REST 操作同时复核会话、角色、授权根、来源和目的资源 ID/路径；并发移动或撤销不能把旧路径操作应用到新资源。网页修改不会绕过设备锁。移动和复制当前仅支持同一个真实资源空间（跨空间返回 409；不能混合用户所有权/配额）。现有 16 MiB 单文件、80 递归成员限制保持不变。
 

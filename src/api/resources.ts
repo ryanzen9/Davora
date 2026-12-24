@@ -18,6 +18,11 @@ import type { Resource } from "../dav/store.ts";
 type Ctx = Context<AppEnv>;
 type Resolved = { resource: Resource; access: DirectoryAccess };
 type Sort = "name" | "size" | "modifiedAt";
+const FILE_CATEGORIES = ["images", "videos", "documents", "other"] as const;
+type FileCategory = (typeof FILE_CATEGORIES)[number];
+function isFileCategory(value: string): value is FileCategory {
+  return (FILE_CATEGORIES as readonly string[]).includes(value);
+}
 type PageRow = Resource & {
   sortValue: string | number;
   ownerName?: string | null;
@@ -93,26 +98,28 @@ function childPath(parent: Resource, name: unknown) {
     return null;
   }
 }
-function page(c: Ctx, parentId: string | null) {
+function page(c: Ctx, parentId: string | null, category?: FileCategory) {
   const limit = pageLimit(c.req.query("limit")),
     sort = c.req.query("sort") ?? "name",
     order = c.req.query("order") ?? "asc";
   if (!limit || !Object.hasOwn(SORT, sort) || (order !== "asc" && order !== "desc")) return null;
   let after: { id: string; value: string | number } | null = null;
   const raw = c.req.query("cursor");
-  if (raw) {
+  if (raw || (category && raw !== undefined)) {
     try {
-      if (raw.length > 4096 || !/^[A-Za-z0-9_-]+$/.test(raw)) return null;
+      if (!raw || raw.length > 4096 || !/^[A-Za-z0-9_-]+$/.test(raw)) return null;
       const v = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
       if (
         v.parentId !== parentId ||
+        v.category !== category ||
         v.sort !== sort ||
         v.order !== order ||
         typeof v.id !== "string" ||
+        v.id.length === 0 ||
         v.id.length > 128 ||
         (sort === "size"
-          ? typeof v.value !== "number" || !Number.isSafeInteger(v.value)
-          : typeof v.value !== "string")
+          ? typeof v.value !== "number" || !Number.isSafeInteger(v.value) || v.value < 0
+          : typeof v.value !== "string" || v.value.length > 1024)
       )
         return null;
       after = { id: v.id, value: v.value };
@@ -120,7 +127,7 @@ function page(c: Ctx, parentId: string | null) {
       return null;
     }
   }
-  return { limit, sort: sort as Sort, order, parentId, after };
+  return { limit, sort: sort as Sort, order, parentId, category, after };
 }
 function pageSql(p: NonNullable<ReturnType<typeof page>>) {
   const column = SORT[p.sort],
@@ -138,6 +145,7 @@ function nextCursor(rows: PageRow[], p: NonNullable<ReturnType<typeof page>>) {
     ? Buffer.from(
         JSON.stringify({
           parentId: p.parentId,
+          category: p.category,
           sort: p.sort,
           order: p.order,
           id: r.id,
@@ -317,6 +325,111 @@ resources.get("/resources", async (c) => {
     breadcrumbs: trail,
     items: results.slice(0, p.limit).map((x) => view(x, a, n, admin)),
     nextCursor: nextCursor(results, p),
+  });
+});
+// Extension matching is ASCII and uses the leaf name, not grant or owner paths.
+// Recognized MIME types take precedence; extension fallback matches frontend file icons.
+// All patterns below are fixed constants, never request-derived SQL.
+const extensions = (values: readonly string[]) =>
+  values.map((ext) => "lower(nameKey) LIKE '%." + ext + "'").join(" OR ");
+const categorySql = `CASE
+  WHEN mimeKey LIKE 'image/%' THEN 'images'
+  WHEN mimeKey LIKE 'video/%' THEN 'videos'
+  WHEN mimeKey LIKE 'text/%' OR mimeKey IN ('application/pdf','application/msword','application/vnd.ms-excel','application/vnd.ms-powerpoint','application/rtf','application/json','application/xml') OR mimeKey LIKE 'application/vnd.openxmlformats-officedocument.%' OR mimeKey LIKE 'application/vnd.oasis.opendocument.%' THEN 'documents'
+  WHEN ${extensions(["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "heic", "bmp", "tif", "tiff"])} THEN 'images'
+  WHEN ${extensions(["mp4", "mov", "mkv", "avi", "webm", "m4v"])} THEN 'videos'
+  WHEN ${extensions(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "rtf", "odt", "ods", "odp", "json", "xml"])} THEN 'documents'
+  ELSE 'other' END`;
+
+// Access, role, grant revocation, resource membership and deduplication are
+// checked in ONE SQLite snapshot. The rank mirrors resolveResource: own/admin
+// access or strongest write grant, then the deepest grant and stable grant ID.
+// The authorization row also distinguishes a revoked session from an empty listing.
+function categoryRows(c: Ctx) {
+  const actor = c.get("webPrincipal");
+  const guard = sessionCondition(c, actor.role === "admin");
+  return {
+    sql: `WITH authorization AS (SELECT CASE WHEN ${guard.sql} AND EXISTS(SELECT 1 FROM users u WHERE u.id=? AND u.role=?) THEN 1 ELSE 0 END AS authorized),
+      visible AS (${visibleRootSql}),
+      ranked AS (
+        SELECT r.*,v.ownerId,v.rootId,v.rootPath,v.permission,v.grantId,v.ownerName,
+          substr(r.path,CASE WHEN parent.path='/' THEN 2 ELSE length(parent.path)+2 END) AS nameKey,
+          lower(trim(substr(COALESCE(r.content_type,'')||';',1,instr(COALESCE(r.content_type,'')||';',';')-1))) AS mimeKey,
+          ROW_NUMBER() OVER(PARTITION BY r.id ORDER BY CASE v.permission WHEN 'write' THEN 0 ELSE 1 END,length(v.rootPath) DESC,v.grantId) AS grantRank
+        FROM visible v
+        JOIN dav_resources r ON r.user_id=v.ownerId AND (v.rootPath='/' OR substr(r.path,1,length(v.rootPath)+1)=v.rootPath||'/') AND r.kind='file'
+        JOIN dav_resources parent ON parent.id=r.parent_id AND parent.user_id=r.user_id
+        WHERE (SELECT authorized FROM authorization)=1
+      ),
+      classified AS (SELECT *,${categorySql} AS category FROM ranked WHERE grantRank=1)`,
+    binds: [
+      ...guard.binds,
+      actor.id,
+      actor.role,
+      actor.role,
+      actor.id,
+      actor.role,
+      actor.id,
+      actor.id,
+    ],
+  };
+}
+type CategoryRow = PageRow & DirectoryAccess;
+type CategoryPageRow = (CategoryRow & { authorized: number }) | { authorized: number; id: null };
+resources.get("/resources/categories", async (c) => {
+  const rows = categoryRows(c);
+  const counts = await c.env.DB.prepare(
+    rows.sql +
+      `
+    SELECT authorized,
+    COUNT(CASE WHEN category='images' THEN 1 END) AS images,
+    COUNT(CASE WHEN category='videos' THEN 1 END) AS videos,
+    COUNT(CASE WHEN category='documents' THEN 1 END) AS documents,
+    COUNT(CASE WHEN category='other' THEN 1 END) AS other
+    FROM authorization LEFT JOIN classified ON authorized=1 GROUP BY authorized`,
+  )
+    .bind(...rows.binds)
+    .first<{
+      authorized: number;
+      images: number;
+      videos: number;
+      documents: number;
+      other: number;
+    }>();
+  if (!counts?.authorized) return c.json({ error: "Session no longer authorized" }, 401);
+  const { images, videos, documents, other } = counts;
+  return c.json({ counts: { images, videos, documents, other } });
+});
+resources.get("/resources/categories/:category", async (c) => {
+  const category = c.req.param("category");
+  if (!isFileCategory(category)) return c.json({ error: "Invalid file category" }, 400);
+  const p = page(c, null, category);
+  if (!p || c.req.query("parentId") !== undefined)
+    return c.json({ error: "Invalid pagination or sorting" }, 400);
+  const ps = pageSql(p);
+  const rows = categoryRows(c);
+  const direction = p.order === "asc" ? "ASC" : "DESC";
+  const { results } = await c.env.DB.prepare(
+    rows.sql +
+      `,
+    categoryRows AS (SELECT *,${sortSelect(p.sort)} FROM classified WHERE category=?),
+    paged AS (SELECT * FROM categoryRows${ps.where}${ps.order})
+    SELECT a.authorized,p.* FROM authorization a LEFT JOIN paged p ON a.authorized=1
+    ORDER BY p.sortValue ${direction},p.id ${direction}`,
+  )
+    .bind(...rows.binds, category, ...ps.values, p.limit + 1)
+    .all<CategoryPageRow>();
+  if (!results[0]?.authorized) return c.json({ error: "Session no longer authorized" }, 401);
+  const items = results.filter(
+    (r): r is CategoryRow & { authorized: number } => typeof r.id === "string",
+  );
+  return c.json({
+    directory: null,
+    breadcrumbs: [],
+    items: items
+      .slice(0, p.limit)
+      .map((r) => view(r, r, r.ownerName ?? null, c.get("webPrincipal").role === "admin")),
+    nextCursor: nextCursor(items, p),
   });
 });
 resources.get("/resources/:id", async (c) => {

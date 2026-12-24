@@ -412,6 +412,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/resources/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count all authorized files by category
+         * @description Exact mutually exclusive counts over currently visible file IDs. Directories are excluded; overlapping grants never double-count. No client scan or global count beyond the current principal’s access.
+         */
+        get: operations["getResourceCategoryCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resources/categories/{category}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List files of a category across authorized directories
+         * @description Returns a flat ResourceList (directory=null, breadcrumbs=[]). Deduplicates resources across grants, scopes paths and effective permission like resource detail, and never exposes unauthorized paths. Cursors are bound to the category and sort/order.
+         */
+        get: operations["listResourceCategory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/resources/{id}": {
         parameters: {
             query?: never;
@@ -817,6 +857,17 @@ export interface components {
                 usedBytes: number;
                 fileCount: number;
             } | null;
+        };
+        /**
+         * @description Deterministic, mutually exclusive classification by recognized MIME type first, case-insensitive filename extension fallback, then other.
+         * @enum {string}
+         */
+        FileCategory: "images" | "videos" | "documents" | "other";
+        CategoryCounts: {
+            images: number;
+            videos: number;
+            documents: number;
+            other: number;
         };
     };
     responses: {
@@ -1700,6 +1751,62 @@ export interface operations {
             428: components["responses"]["Error"];
             503: components["responses"]["Error"];
             507: components["responses"]["Error"];
+        };
+    };
+    getResourceCategoryCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized file counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        counts: components["schemas"]["CategoryCounts"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listResourceCategory: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description Use nextCursor returned by previous page with unchanged filter/sort. */
+                cursor?: components["parameters"]["Cursor"];
+                sort?: "name" | "size" | "modifiedAt";
+                order?: "asc" | "desc";
+            };
+            header?: never;
+            path: {
+                category: components["schemas"]["FileCategory"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized category page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     getResource: {

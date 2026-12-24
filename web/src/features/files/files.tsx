@@ -103,6 +103,8 @@ import { formatBytes, formatDate } from "@/lib/format";
 import {
   categoryOf,
   listFiles,
+  listCategoryFiles,
+  categoryCounts,
   getFile,
   createFolder,
   renameFile,
@@ -184,11 +186,11 @@ export function FilesPage() {
   const search = useSearch({ from: "/files" }),
     navigate = useNavigate(),
     wide = useWide();
-  const folderId = !search.folder || search.folder === "all" ? null : search.folder;
-  const category = folderId ? (search.category ?? null) : null;
+  const category = search.category ?? null;
+  const folderId = category || !search.folder || search.folder === "all" ? null : search.folder;
   const [sort, setSort] = useState<Sort>("name"),
     [order, setOrder] = useState<"asc" | "desc">("asc");
-  const pagingKey = JSON.stringify([folderId, sort, order]);
+  const pagingKey = JSON.stringify([folderId, category, sort, order]);
   const [paging, setPaging] = useState<{ key: string; cursors: (string | undefined)[] }>({
     key: pagingKey,
     cursors: [undefined],
@@ -212,15 +214,19 @@ export function FilesPage() {
   const busyRef = useRef(false);
   const uploadRef = useRef<HTMLInputElement>(null);
   const query = useQuery({
-    queryKey: [...resourceQueryKey(session.id), "list", folderId, cursor, sort, order],
-    queryFn: ({ signal }) => listFiles(folderId, cursor, sort, order, signal),
+    queryKey: [...resourceQueryKey(session.id), "list", folderId, category, cursor, sort, order],
+    queryFn: ({ signal }) =>
+      category
+        ? listCategoryFiles(category, cursor, sort, order, signal)
+        : listFiles(folderId, cursor, sort, order, signal),
   });
   const page = query.data;
   // TanStack Table data and column definitions must stay stable between renders.
-  const items = useMemo(
-    () => (page?.items ?? []).filter((r) => !category || categoryOf(r) === category),
-    [page?.items, category],
-  );
+  const countsQuery = useQuery({
+    queryKey: [...resourceQueryKey(session.id), "category-counts"],
+    queryFn: ({ signal }) => categoryCounts(signal),
+  });
+  const items = useMemo(() => page?.items ?? [], [page?.items]);
   const selectedRow = query.isError ? undefined : items.find((r) => r.id === selectedId);
   const detailQuery = useQuery({
     queryKey: [...resourceQueryKey(session.id), "detail", selectedRow?.id],
@@ -229,7 +235,7 @@ export function FilesPage() {
   });
   const selected = selectedRow && detailQuery.isSuccess ? detailQuery.data : null;
   const location = page?.directory;
-  const editable = location?.permission === "write" && !query.isError && !busy;
+  const editable = !category && location?.permission === "write" && !query.isError && !busy;
   const go = useCallback(
     (folder: string | null, cat?: Category) => {
       setSelectedId(null);
@@ -282,6 +288,9 @@ export function FilesPage() {
     (r: Resource): Action[] => [
       ...(r.kind === "directory"
         ? [{ label: "Open folder", icon: FolderOpen, run: () => navigateFolder(r) }]
+        : []),
+      ...(category && r.parentId !== null
+        ? [{ label: "Open containing folder", icon: FolderOpen, run: () => go(r.parentId) }]
         : []),
       { label: "Details", icon: Info, run: () => setSelectedId(r.id) },
       ...(r.kind === "file"
@@ -342,7 +351,7 @@ export function FilesPage() {
         },
       },
     ],
-    [busy, navigateFolder, writable],
+    [busy, category, go, navigateFolder, writable],
   );
   const columns = useMemo<ColumnDef<Resource>[]>(
     () => [
@@ -417,9 +426,6 @@ export function FilesPage() {
     autoResetPageIndex: false,
     getRowId: (r) => r.id,
   });
-  const counts = categories.map(
-    (c) => (page?.items ?? []).filter((r) => categoryOf(r) === c.id).length,
-  );
   const detail = selected ? (
     <ResourceDetails
       resource={selected}
@@ -493,16 +499,16 @@ export function FilesPage() {
       </div>
       <div
         className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4"
-        aria-label="File categories on this directory page"
+        aria-label="File categories across all accessible folders"
       >
-        {categories.map((c, i) => (
+        {categories.map((c) => (
           <button
             key={c.id}
             aria-pressed={category === c.id}
-            disabled={!folderId || query.isPending || query.isError || busy}
-            title="Filters the current directory page only"
+            disabled={busy}
+            title="Browse all files you can access in this category"
             className="min-w-0 text-left rounded-2xl focus-visible:outline"
-            onClick={() => (category === c.id ? go(folderId) : go(folderId, c.id))}
+            onClick={() => (category === c.id ? go(null) : go(null, c.id))}
           >
             <Card
               className={cn(
@@ -521,7 +527,11 @@ export function FilesPage() {
               <CardContent className="flex flex-col gap-1">
                 <span className="text-sm font-medium">{c.label}</span>
                 <span className="text-xs text-muted-foreground">
-                  {folderId && page ? `${counts[i]} on this page` : "Open a folder to filter"}
+                  {countsQuery.isSuccess
+                    ? `${countsQuery.data[c.id]} files`
+                    : countsQuery.isPending
+                      ? "Loading…"
+                      : "Count unavailable"}
                 </span>
               </CardContent>
             </Card>
@@ -545,7 +555,7 @@ export function FilesPage() {
                 </CardTitle>
                 <CardDescription>
                   {category
-                    ? "Filtering the current directory page only"
+                    ? "Across all accessible folders"
                     : location?.permission === "read"
                       ? "Read-only folder"
                       : "Directory contents"}
@@ -705,12 +715,10 @@ export function FilesPage() {
                   <EmptyMedia variant="icon">
                     <FolderOpen />
                   </EmptyMedia>
-                  <EmptyTitle>
-                    {category ? "No matching files on this page" : "This folder is empty"}
-                  </EmptyTitle>
+                  <EmptyTitle>{category ? "No matching files" : "This folder is empty"}</EmptyTitle>
                   <EmptyDescription>
                     {category
-                      ? "Choose another category or page."
+                      ? "Choose another category or return to all directories."
                       : editable
                         ? "Upload a file or create a folder to get started."
                         : "No items are available here."}
@@ -796,9 +804,7 @@ export function FilesPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 text-xs text-muted-foreground">
             <span>
               {items.length}
-              {category
-                ? ` of ${page?.items.length ?? 0} items on this page`
-                : " items on this page"}
+              {" items on this page"}
               {location?.permission === "read" ? " · Read only" : ""}
             </span>
             <div className="flex items-center gap-2">
@@ -1142,7 +1148,9 @@ function ResourceDetails({
         </dl>
         <div className="flex flex-wrap gap-2">
           {actions
-            .filter((a) => ["Download", "Rename", "Open folder"].includes(a.label))
+            .filter((a) =>
+              ["Download", "Rename", "Open folder", "Open containing folder"].includes(a.label),
+            )
             .map((a) => (
               <Button key={a.label} variant="outline" disabled={a.disabled} onClick={a.run}>
                 <a.icon data-icon="inline-start" />

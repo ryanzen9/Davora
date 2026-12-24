@@ -1714,6 +1714,118 @@
         }
       }
     },
+    "/resources/categories": {
+      "get": {
+        "operationId": "getResourceCategoryCounts",
+        "tags": ["Resources"],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-required-role": "user",
+        "summary": "Count all authorized files by category",
+        "description": "Exact mutually exclusive counts over currently visible file IDs. Directories are excluded; overlapping grants never double-count. No client scan or global count beyond the current principal’s access.",
+        "responses": {
+          "200": {
+            "description": "Authorized file counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "counts": {
+                      "$ref": "#/components/schemas/CategoryCounts"
+                    }
+                  },
+                  "required": ["counts"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/resources/categories/{category}": {
+      "get": {
+        "operationId": "listResourceCategory",
+        "summary": "List files of a category across authorized directories",
+        "description": "Returns a flat ResourceList (directory=null, breadcrumbs=[]). Deduplicates resources across grants, scopes paths and effective permission like resource detail, and never exposes unauthorized paths. Cursors are bound to the category and sort/order.",
+        "tags": ["Resources"],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-required-role": "user",
+        "responses": {
+          "200": {
+            "description": "Authorized category page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "category",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/FileCategory"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["name", "size", "modifiedAt"],
+              "default": "name"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["asc", "desc"],
+              "default": "asc"
+            }
+          }
+        ]
+      }
+    },
     "/resources/{id}": {
       "get": {
         "operationId": "getResource",
@@ -3464,6 +3576,34 @@
           }
         },
         "required": ["status", "apiVersion", "storage", "totals"]
+      },
+      "FileCategory": {
+        "type": "string",
+        "enum": ["images", "videos", "documents", "other"],
+        "description": "Deterministic, mutually exclusive classification by recognized MIME type first, case-insensitive filename extension fallback, then other."
+      },
+      "CategoryCounts": {
+        "type": "object",
+        "properties": {
+          "images": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "videos": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "documents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "other": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["images", "videos", "documents", "other"],
+        "additionalProperties": false
       }
     }
   }
