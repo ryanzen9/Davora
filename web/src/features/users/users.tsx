@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { Plus, Users, Shield, Laptop, FolderKey, X, MoreHorizontal } from "lucide-react";
-import { toast } from "sonner";
-import { useMock } from "@/lib/api/mock-context";
-import { formatBytes, formatDate, usage, type User, type Resource } from "@/lib/api/mock";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { Plus, Users, Shield, List, X, MoreHorizontal } from "lucide-react";
+import { api, expectData, expectOk } from "@/lib/api/client";
+import { useSession } from "@/lib/api/session";
+import type { User, Usage } from "@/lib/api/types";
+import { formatBytes, formatDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -35,33 +37,51 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { CredentialPanel } from "@/features/account/credentials";
+import {
+  QueryNotice,
+  More,
+  useAction,
+  originHeader,
+  passwordValid,
+} from "@/features/account/shared";
+import { GrantsPanel } from "./grants";
 
 export function UsersPage() {
-  const { state, update } = useMock();
-  const [selected, setSelected] = useState<string | null>("u-alex"),
-    [create, setCreate] = useState(false),
-    [username, setUsername] = useState(""),
-    [error, setError] = useState("");
-  const user = state.users.users.find((u) => u.id === selected);
-  const toggleUser = (u: User) => {
-    if (
-      u.role === "admin" &&
-      !u.disabledAt &&
-      state.users.users.filter((x) => x.role === "admin" && !x.disabledAt).length <= 1
-    ) {
-      toast.error("The last administrator cannot be disabled.");
-      return;
-    }
-    const disabledAt = u.disabledAt ? null : new Date().toISOString();
-    update({
-      ...state,
-      users: {
-        ...state.users,
-        users: state.users.users.map((x) => (x.id === u.id ? { ...x, disabledAt } : x)),
-      },
-    });
-    toast.success(disabledAt ? "Mock user disabled" : "Mock user enabled");
-  };
+  const { session } = useSession();
+  return session.capabilities.manageUsers ? (
+    <AdminUsers />
+  ) : (
+    <section className="text-sm text-muted-foreground">
+      You do not have access to user management.
+    </section>
+  );
+}
+function AdminUsers() {
+  const { session } = useSession();
+  const query = useInfiniteQuery({
+    queryKey: ["session", session.id, "users"],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) =>
+      expectData(
+        await api.GET("/admin/users", {
+          params: { query: { limit: 50, cursor: pageParam } },
+          signal,
+        }),
+      ),
+    getNextPageParam: (p) => p.nextCursor ?? undefined,
+  });
+  const summary = useQuery({
+    queryKey: ["session", session.id, "users-summary"],
+    enabled: session.capabilities.manageSystem,
+    queryFn: async ({ signal }) => expectData(await api.GET("/admin/system/status", { signal })),
+  });
+  const users = query.data?.pages.flatMap((p) => p.users) ?? [];
+  const [selected, setSelected] = useState<string | null>(null);
+  const [create, setCreate] = useState(false);
+  const [status, setStatus] = useState<User | null>(null);
+  const [reset, setReset] = useState<User | null>(null);
   return (
     <section className="flex flex-col gap-6 min-w-0">
       <div className="flex flex-wrap justify-between items-end gap-3">
@@ -71,30 +91,30 @@ export function UsersPage() {
             Manage accounts, directory access and device credentials.
           </p>
         </div>
-        <Button
-          size="lg"
-          onClick={() => {
-            setUsername("");
-            setError("");
-            setCreate(true);
-          }}
-        >
+        <Button size="lg" onClick={() => setCreate(true)}>
           <Plus data-icon="inline-start" />
           Create user
         </Button>
       </div>
       <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
         {[
-          { label: "Total users", value: state.users.users.length, icon: Users },
           {
-            label: "Active accounts",
-            value: state.users.users.filter((x) => !x.disabledAt).length,
-            icon: Shield,
+            label: "Total users",
+            value: summary.data?.totals?.users,
+            icon: Users,
+            pending: summary.isFetching,
           },
           {
-            label: "Device credentials",
-            value: state.credentials.credentials.filter((x) => x.active === 1).length,
-            icon: Laptop,
+            label: "Active accounts",
+            value: summary.data?.totals?.activeUsers,
+            icon: Shield,
+            pending: summary.isFetching,
+          },
+          {
+            label: "Loaded users",
+            value: query.data ? users.length : undefined,
+            icon: List,
+            pending: query.isPending,
           },
         ].map((s) => (
           <Card key={s.label} className="workspace-panel">
@@ -104,13 +124,15 @@ export function UsersPage() {
                 <s.icon className="size-4 text-muted-foreground" />
               </div>
             </CardHeader>
-            <CardContent className="text-2xl font-semibold tabular-nums">{s.value}</CardContent>
+            <CardContent className="text-2xl font-semibold tabular-nums">
+              {s.value ?? (s.pending ? <Skeleton className="h-8 w-14" /> : "—")}
+            </CardContent>
           </Card>
         ))}
       </div>
       <div
         className={
-          user
+          selected
             ? "grid gap-4 min-w-0 items-start xl:grid-cols-[minmax(0,1fr)_22rem]"
             : "grid gap-4 min-w-0"
         }
@@ -118,141 +140,391 @@ export function UsersPage() {
         <Card className="workspace-panel min-w-0">
           <CardHeader>
             <CardTitle>All users</CardTitle>
-            <CardDescription>{state.users.users.length} accounts in this workspace</CardDescription>
+            <CardDescription>
+              {query.data
+                ? `${users.length} loaded accounts${query.hasNextPage ? " — more available" : ""}`
+                : "Accounts in this workspace"}
+            </CardDescription>
           </CardHeader>
           <CardContent className="px-0">
-            <Table className="min-w-[430px]">
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="px-4">Username</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="hidden lg:table-cell">Created</TableHead>
-                  <TableHead>
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {state.users.users.map((u) => (
-                  <TableRow
-                    key={u.id}
-                    data-state={selected === u.id ? "selected" : undefined}
-                    onClick={() => setSelected(u.id)}
-                    className="h-14 cursor-pointer"
-                  >
-                    <TableCell className="px-4">
-                      <button
-                        className="flex items-center gap-3 text-left font-medium"
-                        onClick={() => setSelected(u.id)}
-                      >
-                        <Avatar>
-                          <AvatarFallback>{u.username.slice(0, 2).toUpperCase()}</AvatarFallback>
-                        </Avatar>
-                        {u.username}
-                      </button>
-                    </TableCell>
-                    <TableCell className="capitalize">{u.role}</TableCell>
-                    <TableCell>
-                      <Badge variant={u.disabledAt ? "outline" : "secondary"}>
-                        {u.disabledAt ? "Disabled" : "Active"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell text-muted-foreground">
-                      {formatDate(u.createdAt)}
-                    </TableCell>
-                    <TableCell>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={`Actions for ${u.username}`}
-                          >
-                            <MoreHorizontal />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem onSelect={() => setSelected(u.id)}>
-                              View details
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              disabled={
-                                u.role === "admin" &&
-                                !u.disabledAt &&
-                                state.users.users.filter((x) => x.role === "admin" && !x.disabledAt)
-                                  .length <= 1
-                              }
-                              onSelect={() => toggleUser(u)}
-                            >
-                              {u.disabledAt ? "Enable" : "Disable"} user
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
+            <div className="px-4">
+              <QueryNotice
+                pending={query.isPending}
+                error={query.error}
+                retry={() => void query.refetch()}
+              >
+                {!users.length && (
+                  <p className="text-sm text-muted-foreground pb-2">No users found.</p>
+                )}
+              </QueryNotice>
+            </div>
+            {users.length > 0 && (
+              <Table className="min-w-[430px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="px-4">Username</TableHead>
+                    <TableHead>Role</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="hidden lg:table-cell">Created</TableHead>
+                    <TableHead>
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {users.map((u) => (
+                    <TableRow
+                      key={u.id}
+                      data-state={selected === u.id ? "selected" : undefined}
+                      onClick={() => setSelected(u.id)}
+                      className="h-14 cursor-pointer"
+                    >
+                      <TableCell className="px-4">
+                        <button
+                          className="flex items-center gap-3 text-left font-medium"
+                          onClick={() => setSelected(u.id)}
+                        >
+                          <Avatar>
+                            <AvatarFallback>{u.username.slice(0, 2).toUpperCase()}</AvatarFallback>
+                          </Avatar>
+                          <span className="break-all">{u.username}</span>
+                        </button>
+                      </TableCell>
+                      <TableCell className="capitalize">{u.role}</TableCell>
+                      <TableCell>
+                        <Badge variant={u.disabledAt ? "outline" : "secondary"}>
+                          {u.disabledAt ? "Disabled" : "Active"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="hidden lg:table-cell text-muted-foreground">
+                        {formatDate(u.createdAt)}
+                      </TableCell>
+                      <TableCell>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Actions for ${u.username}`}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <MoreHorizontal />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem onSelect={() => setSelected(u.id)}>
+                                View details
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => setStatus(u)}>
+                                {u.disabledAt ? "Enable" : "Disable"} user
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                disabled={u.role !== "user"}
+                                onSelect={() => setReset(u)}
+                              >
+                                Reset password
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+            <div className="px-4 pt-3">
+              <More
+                hasMore={query.hasNextPage}
+                loading={query.isFetchingNextPage}
+                onClick={() => void query.fetchNextPage()}
+              />
+            </div>
           </CardContent>
         </Card>
-        {user && (
+        {selected && (
           <UserDetails
-            key={user.id}
-            user={user}
-            onClose={() => setSelected(null)}
-            toggleUser={() => toggleUser(user)}
+            key={selected}
+            id={selected}
+            close={() => setSelected(null)}
+            onStatus={setStatus}
+            onReset={setReset}
           />
         )}
       </div>
-      <Dialog open={create} onOpenChange={setCreate}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Create user</DialogTitle>
-            <DialogDescription>
-              Create an example ordinary user. No real password or account is created.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (
-                !/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(username) ||
-                state.users.users.some((x) => x.username === username)
-              ) {
-                setError("Choose a unique valid lowercase username.");
-                return;
-              }
-              const id = crypto.randomUUID(),
-                now = new Date().toISOString();
-              const u: User = { id, username, role: "user", createdAt: now, disabledAt: null };
-              const r: Resource = {
-                id: `r-${username}`,
-                parentId: null,
-                name: username,
-                path: `/${username}`,
-                kind: "directory",
-                size: 0,
-                contentType: null,
-                modifiedAt: now,
-                createdAt: now,
-                etag: `"mock-${id}"`,
-                permission: "write",
-              };
-              update({
-                ...state,
-                users: { ...state.users, users: [...state.users.users, u] },
-                resources: [...state.resources, r],
-              });
-              setSelected(id);
-              setCreate(false);
-              toast.success("Mock user created");
-            }}
-          >
-            <FieldGroup>
+      {create && (
+        <UserForm
+          close={() => setCreate(false)}
+          succeeded={(id) => {
+            setCreate(false);
+            setSelected(id);
+          }}
+        />
+      )}
+      {reset && (
+        <UserForm user={reset} close={() => setReset(null)} succeeded={() => setReset(null)} />
+      )}
+      {status && <ChangeStatusDialog user={status} close={() => setStatus(null)} />}
+    </section>
+  );
+}
+function UserDetails({
+  id,
+  close,
+  onStatus,
+  onReset,
+}: {
+  id: string;
+  close: () => void;
+  onStatus: (user: User) => void;
+  onReset: (user: User) => void;
+}) {
+  const { session } = useSession();
+  const q = useQuery({
+    queryKey: ["session", session.id, "user-detail", id],
+    queryFn: async ({ signal }) =>
+      expectData(await api.GET("/admin/users/{id}", { params: { path: { id } }, signal })).user,
+  });
+  const user = q.data;
+  return (
+    <Card className="workspace-panel min-w-0">
+      <CardHeader>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            {user ? (
+              <>
+                <Avatar className="size-10">
+                  <AvatarFallback>{user.username.slice(0, 2).toUpperCase()}</AvatarFallback>
+                </Avatar>
+                <div className="min-w-0">
+                  <CardTitle className="truncate capitalize">{user.username}</CardTitle>
+                  <CardDescription className="capitalize">
+                    {user.role} · {user.disabledAt ? "Disabled" : "Active"}
+                  </CardDescription>
+                </div>
+              </>
+            ) : (
+              <CardTitle>User details</CardTitle>
+            )}
+          </div>
+          <Button variant="ghost" size="icon" aria-label="Close user details" onClick={close}>
+            <X />
+          </Button>
+        </div>
+      </CardHeader>
+      <CardContent>
+        <QueryNotice pending={q.isPending} error={q.error} retry={() => void q.refetch()}>
+          {user && (
+            <Tabs defaultValue="account">
+              <TabsList className="w-full">
+                <TabsTrigger value="account">Account</TabsTrigger>
+                <TabsTrigger value="grants">Access</TabsTrigger>
+                <TabsTrigger value="devices">Devices</TabsTrigger>
+              </TabsList>
+              <TabsContent value="account" className="flex flex-col gap-4 pt-4">
+                <dl className="flex flex-col gap-2 text-sm">
+                  <div className="flex justify-between">
+                    <dt className="text-muted-foreground">Created</dt>
+                    <dd>{formatDate(user.createdAt)}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-muted-foreground">Status</dt>
+                    <dd>{user.disabledAt ? "Disabled" : "Active"}</dd>
+                  </div>
+                </dl>
+                <Separator />
+                <UsagePanel user={user} />
+                <Separator />
+                <Button variant="outline" onClick={() => onStatus(user)}>
+                  {user.disabledAt ? "Enable" : "Disable"} user
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={user.role !== "user"}
+                  onClick={() => onReset(user)}
+                >
+                  Reset password
+                </Button>
+                {user.role === "admin" && (
+                  <p className="text-xs text-muted-foreground">
+                    Administrators must change their own password.
+                  </p>
+                )}
+              </TabsContent>
+              <TabsContent value="grants" className="pt-4">
+                <GrantsPanel user={user} />
+              </TabsContent>
+              <TabsContent value="devices" className="pt-4">
+                <CredentialPanel user={user} />
+              </TabsContent>
+            </Tabs>
+          )}
+        </QueryNotice>
+      </CardContent>
+    </Card>
+  );
+}
+function UsagePanel({ user }: { user: User }) {
+  const { session } = useSession();
+  const q = useQuery({
+    queryKey: ["session", session.id, "user-usage", user.id],
+    queryFn: async ({ signal }) =>
+      expectData(
+        await api.GET("/admin/users/{id}/usage", { params: { path: { id: user.id } }, signal }),
+      ).usage,
+  });
+  return (
+    <QueryNotice pending={q.isPending} error={q.error} retry={() => void q.refetch()}>
+      {q.data && <QuotaForm key={`${user.id}:${q.data.quotaBytes}`} user={user} used={q.data} />}
+    </QueryNotice>
+  );
+}
+function QuotaForm({ user, used }: { user: User; used: Usage }) {
+  const [quota, setQuota] = useState(
+    used.quotaBytes === null ? "" : String(used.quotaBytes / 1024 ** 3),
+  );
+  const action = useAction();
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex justify-between text-sm">
+        <span className="text-muted-foreground">Files owned</span>
+        <span>{used.fileCount}</span>
+      </div>
+      <div>
+        <p className="font-medium text-sm">Storage usage</p>
+        <p className="text-xl font-semibold my-2">
+          {formatBytes(used.usedBytes)}{" "}
+          <span className="text-xs text-muted-foreground font-normal">
+            {used.quotaBytes === null ? "used" : `of ${formatBytes(used.quotaBytes)}`}
+          </span>
+        </p>
+        {used.quotaBytes !== null && (
+          <Progress
+            value={Math.min(100, (used.usedBytes / Math.max(1, used.quotaBytes)) * 100)}
+            className="h-1.5"
+          />
+        )}
+      </div>
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const n = quota.trim() === "" ? null : Number(quota) * 1024 ** 3;
+          if (n !== null && (!Number.isSafeInteger(n) || n < 0)) {
+            action.setError("Enter a valid quota in GiB (whole bytes).");
+            return;
+          }
+          void action.run(async () => {
+            expectData(
+              await api.PATCH("/admin/users/{id}/quota", {
+                params: { path: { id: user.id }, header: originHeader() },
+                body: { quotaBytes: n },
+              }),
+            );
+          }, "Quota updated");
+        }}
+      >
+        <Field>
+          <FieldLabel htmlFor="quota">Quota (GiB)</FieldLabel>
+          <div className="flex gap-2">
+            <Input
+              id="quota"
+              type="number"
+              min="0"
+              step="any"
+              placeholder="Unlimited"
+              value={quota}
+              onChange={(e) => setQuota(e.target.value)}
+            />
+            <Button variant="outline" type="submit" disabled={action.busy}>
+              {action.busy ? "Saving…" : "Save"}
+            </Button>
+          </div>
+          <FieldDescription>Leave blank for unlimited.</FieldDescription>
+        </Field>
+        {action.error && (
+          <p role="alert" className="text-sm text-destructive">
+            {action.error}
+          </p>
+        )}
+      </form>
+    </div>
+  );
+}
+function UserForm({
+  user,
+  close,
+  succeeded,
+}: {
+  user?: User;
+  close: () => void;
+  succeeded: (id: string) => void;
+}) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const action = useAction();
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => {
+        if (!o && !action.busy) close();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{user ? `Reset password for ${user.username}` : "Create user"}</DialogTitle>
+          <DialogDescription>
+            {user
+              ? "Existing web sessions will be invalidated."
+              : "New accounts are ordinary users with their own private directory."}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!user && !/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(username)) {
+              action.setError("Choose a valid lowercase username.");
+              return;
+            }
+            if (!passwordValid(password)) {
+              action.setError("Use at least 12 characters and at most 256 UTF-8 bytes.");
+              return;
+            }
+            if (password !== confirm) {
+              action.setError("Passwords do not match.");
+              return;
+            }
+            void action.run(
+              async () => {
+                if (user) {
+                  expectOk(
+                    await api.POST("/admin/users/{id}/reset-password", {
+                      params: { path: { id: user.id }, header: originHeader() },
+                      body: { password },
+                    }),
+                  );
+                  succeeded(user.id);
+                } else {
+                  const result = expectData(
+                    await api.POST("/admin/users", {
+                      params: { header: originHeader() },
+                      body: { username, password },
+                    }),
+                  );
+                  succeeded(result.user.id);
+                }
+                setPassword("");
+                setConfirm("");
+              },
+              user ? "Password reset" : "User created",
+            );
+          }}
+        >
+          <FieldGroup>
+            {!user && (
               <Field>
                 <FieldLabel htmlFor="username">Username</FieldLabel>
                 <Input
@@ -261,196 +533,110 @@ export function UsersPage() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   autoComplete="off"
+                  maxLength={64}
                 />
-                {error && <FieldDescription role="alert">{error}</FieldDescription>}
               </Field>
-              <Field>
-                <FieldLabel>Role</FieldLabel>
-                <Badge variant="secondary">User</Badge>
-                <FieldDescription>New accounts are ordinary users by default.</FieldDescription>
-              </Field>
-            </FieldGroup>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setCreate(false)}>
-                Cancel
-              </Button>
-              <Button type="submit">Create user</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </section>
+            )}
+            <Field>
+              <FieldLabel htmlFor="account-new-password">
+                {user ? "New password" : "Password"}
+              </FieldLabel>
+              <Input
+                id="account-new-password"
+                required
+                minLength={12}
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+              />
+              <FieldDescription>12 characters minimum; 256 UTF-8 bytes maximum.</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="account-confirm-password">Confirm password</FieldLabel>
+              <Input
+                id="account-confirm-password"
+                required
+                type="password"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                autoComplete="new-password"
+              />
+            </Field>
+          </FieldGroup>
+          {action.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {action.error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={action.busy} onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={action.busy}>
+              {action.busy ? "Saving…" : user ? "Reset password" : "Create user"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
-function UserDetails({
-  user,
-  onClose,
-  toggleUser,
-}: {
-  user: User;
-  onClose: () => void;
-  toggleUser: () => void;
-}) {
-  const { state, update } = useMock(),
-    used = usage(state, user);
-  const grants = state.grants.grants.filter((g) => g.userId === user.id),
-    credentials = state.credentials.credentials.filter((c) => c.userId === user.id);
-  const [quota, setQuota] = useState(
-    used.quotaBytes === null ? "" : String(used.quotaBytes / 1024 ** 3),
-  );
+function ChangeStatusDialog({ user, close }: { user: User; close: () => void }) {
+  const { session, invalidateSession } = useSession();
+  const action = useAction();
+  const disable = !user.disabledAt;
+  const label = disable ? "Disable" : "Enable";
   return (
-    <Card className="workspace-panel min-w-0">
-      <CardHeader>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
-            <Avatar className="size-10">
-              <AvatarFallback>{user.username.slice(0, 2).toUpperCase()}</AvatarFallback>
-            </Avatar>
-            <div className="min-w-0">
-              <CardTitle className="truncate capitalize">{user.username}</CardTitle>
-              <CardDescription className="capitalize">
-                {user.role} · {user.disabledAt ? "Disabled" : "Active"}
-              </CardDescription>
-            </div>
-          </div>
-          <Button variant="ghost" size="icon" aria-label="Close user details" onClick={onClose}>
-            <X />
+    <Dialog
+      open
+      onOpenChange={(o) => {
+        if (!o && !action.busy) close();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {label} {user.username}?
+          </DialogTitle>
+          <DialogDescription>
+            {disable
+              ? "The account and its device connections will be disabled. The last active administrator cannot be disabled."
+              : "The user will be able to sign in and use non-revoked device credentials."}
+          </DialogDescription>
+        </DialogHeader>
+        {action.error && (
+          <p role="alert" className="text-sm text-destructive">
+            {action.error}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" disabled={action.busy} onClick={close}>
+            Cancel
           </Button>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <Tabs defaultValue="account">
-          <TabsList className="w-full">
-            <TabsTrigger value="account">Account</TabsTrigger>
-            <TabsTrigger value="grants">Access</TabsTrigger>
-            <TabsTrigger value="devices">Devices</TabsTrigger>
-          </TabsList>
-          <TabsContent value="account" className="flex flex-col gap-4 pt-4">
-            <dl className="flex flex-col gap-2 text-sm">
-              <div className="flex justify-between">
-                <dt className="text-muted-foreground">Created</dt>
-                <dd>{formatDate(user.createdAt)}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-muted-foreground">Status</dt>
-                <dd>{user.disabledAt ? "Disabled" : "Active"}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-muted-foreground">Files owned</dt>
-                <dd>{used.fileCount}</dd>
-              </div>
-            </dl>
-            <Separator />
-            <div>
-              <p className="font-medium text-sm">Storage usage</p>
-              <p className="text-xl font-semibold my-2">
-                {formatBytes(used.usedBytes)}{" "}
-                <span className="text-xs text-muted-foreground font-normal">
-                  {used.quotaBytes === null ? "used" : `of ${formatBytes(used.quotaBytes)}`}
-                </span>
-              </p>
-              {used.quotaBytes !== null && (
-                <Progress
-                  value={Math.min(100, (used.usedBytes / Math.max(1, used.quotaBytes)) * 100)}
-                  className="h-1.5"
-                />
-              )}
-            </div>
-            <form
-              className="flex flex-col gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const n = quota === "" ? null : Number(quota) * 1024 ** 3;
-                if (n !== null && (!Number.isSafeInteger(n) || n < 0)) {
-                  toast.error("Enter a valid quota.");
-                  return;
-                }
-                update({ ...state, quotas: { ...state.quotas, [user.id]: n } });
-                toast.success("Mock quota updated");
-              }}
-            >
-              <Field>
-                <FieldLabel htmlFor="quota">Quota (GB)</FieldLabel>
-                <div className="flex gap-2">
-                  <Input
-                    id="quota"
-                    type="number"
-                    step="0.25"
-                    min="0"
-                    placeholder="Unlimited"
-                    value={quota}
-                    onChange={(e) => setQuota(e.target.value)}
-                  />
-                  <Button variant="outline" type="submit">
-                    Save
-                  </Button>
-                </div>
-                <FieldDescription>Leave blank for unlimited.</FieldDescription>
-              </Field>
-            </form>
-            <Separator />
-            <Button
-              variant="outline"
-              disabled={
-                user.role === "admin" &&
-                !user.disabledAt &&
-                state.users.users.filter((x) => x.role === "admin" && !x.disabledAt).length <= 1
-              }
-              onClick={toggleUser}
-            >
-              {user.disabledAt ? "Enable" : "Disable"} user
-            </Button>
-          </TabsContent>
-          <TabsContent value="grants" className="flex flex-col gap-3 pt-4">
-            <p className="text-xs text-muted-foreground">
-              Authorized directories in addition to the user's own space.
-            </p>
-            {grants.length === 0 && (
-              <p className="text-sm text-muted-foreground">No directory grants.</p>
-            )}
-            {grants.map((g) => (
-              <div key={g.id} className="flex items-start gap-2">
-                <FolderKey className="size-4 shrink-0 mt-1" />
-                <div className="flex-1 min-w-0">
-                  <p className="break-words text-sm font-medium">{g.path ?? g.resourceId}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {g.permission === "read" ? "Read only" : "Read & write"}
-                  </p>
-                </div>
-                <Badge variant="outline">{g.revokedAt ? "Revoked" : "Granted"}</Badge>
-              </div>
-            ))}
-            <Separator />
-            <p className="text-xs text-muted-foreground">
-              Grant editing will be connected to the API later.
-            </p>
-          </TabsContent>
-          <TabsContent value="devices" className="flex flex-col gap-3 pt-4">
-            <p className="text-xs text-muted-foreground">
-              Device credentials (secrets are never returned in lists).
-            </p>
-            {credentials.length === 0 && (
-              <p className="text-sm text-muted-foreground">No devices.</p>
-            )}
-            {credentials.map((c) => (
-              <div key={c.id} className="flex items-start gap-2">
-                <Laptop className="size-4 shrink-0 mt-1" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium truncate">{c.label}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {c.scope} · {c.permission}
-                  </p>
-                </div>
-                <Badge variant="secondary">{c.active ? "Active" : "Revoked"}</Badge>
-              </div>
-            ))}
-            <Separator />
-            <p className="text-xs text-muted-foreground">
-              New credential generation is not connected in this prototype.
-            </p>
-          </TabsContent>
-        </Tabs>
-      </CardContent>
-    </Card>
+          <Button
+            variant={disable ? "destructive" : "default"}
+            disabled={action.busy}
+            onClick={() =>
+              void action.run(
+                async () => {
+                  expectData(
+                    await api.PATCH("/admin/users/{id}", {
+                      params: { path: { id: user.id }, header: originHeader() },
+                      body: { disabled: disable },
+                    }),
+                  );
+                  close();
+                  if (disable && session.id === user.id) invalidateSession();
+                },
+                `User ${disable ? "disabled" : "enabled"}`,
+              )
+            }
+          >
+            {action.busy ? "Saving…" : `${label} user`}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
