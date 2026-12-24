@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
@@ -216,7 +216,11 @@ export function FilesPage() {
     queryFn: ({ signal }) => listFiles(folderId, cursor, sort, order, signal),
   });
   const page = query.data;
-  const items = (page?.items ?? []).filter((r) => !category || categoryOf(r) === category);
+  // TanStack Table data and column definitions must stay stable between renders.
+  const items = useMemo(
+    () => (page?.items ?? []).filter((r) => !category || categoryOf(r) === category),
+    [page?.items, category],
+  );
   const selectedRow = query.isError ? undefined : items.find((r) => r.id === selectedId);
   const detailQuery = useQuery({
     queryKey: [...resourceQueryKey(session.id), "detail", selectedRow?.id],
@@ -226,14 +230,20 @@ export function FilesPage() {
   const selected = selectedRow && detailQuery.isSuccess ? detailQuery.data : null;
   const location = page?.directory;
   const editable = location?.permission === "write" && !query.isError && !busy;
-  const go = (folder: string | null, cat?: Category) => {
-    setSelectedId(null);
-    void navigate({ to: "/files", search: { folder: folder ?? "all", category: cat } });
-  };
-  const navigateFolder = (r: Resource) => {
-    if (r.kind === "directory") go(r.id);
-    else setSelectedId(r.id);
-  };
+  const go = useCallback(
+    (folder: string | null, cat?: Category) => {
+      setSelectedId(null);
+      void navigate({ to: "/files", search: { folder: folder ?? "all", category: cat } });
+    },
+    [navigate],
+  );
+  const navigateFolder = useCallback(
+    (r: Resource) => {
+      if (r.kind === "directory") go(r.id);
+      else setSelectedId(r.id);
+    },
+    [go],
+  );
   const refresh = async () => {
     setPaging({ key: pagingKey, cursors: [undefined] });
     await queryClient.invalidateQueries({ queryKey: ["session", session.id] });
@@ -264,134 +274,147 @@ export function FilesPage() {
       }
     }
   };
-  const writable = (r: Resource) => r.permission === "write" && r.parentId !== null;
-  const actions = (r: Resource): Action[] => [
-    ...(r.kind === "directory"
-      ? [{ label: "Open folder", icon: FolderOpen, run: () => navigateFolder(r) }]
-      : []),
-    { label: "Details", icon: Info, run: () => setSelectedId(r.id) },
-    ...(r.kind === "file"
-      ? [
-          { label: "Download", icon: Download, run: () => downloadFile(r) },
-          {
-            label: "Replace file…",
-            icon: Upload,
-            disabled: !writable(r) || busy,
-            run: () => {
-              setError("");
-              setReplacement({ resource: r, file: null });
+  const writable = useCallback(
+    (r: Resource) => r.permission === "write" && r.parentId !== null,
+    [],
+  );
+  const actions = useCallback(
+    (r: Resource): Action[] => [
+      ...(r.kind === "directory"
+        ? [{ label: "Open folder", icon: FolderOpen, run: () => navigateFolder(r) }]
+        : []),
+      { label: "Details", icon: Info, run: () => setSelectedId(r.id) },
+      ...(r.kind === "file"
+        ? [
+            { label: "Download", icon: Download, run: () => downloadFile(r) },
+            {
+              label: "Replace file…",
+              icon: Upload,
+              disabled: !writable(r) || busy,
+              run: () => {
+                setError("");
+                setReplacement({ resource: r, file: null });
+              },
             },
-          },
-        ]
-      : []),
-    {
-      label: "Rename",
-      icon: Pencil,
-      disabled: !writable(r) || busy,
-      run: () => {
-        setSelectedId(r.id);
-        setName(r.name);
-        setError("");
-        setEdit({ kind: "rename", resource: r });
+          ]
+        : []),
+      {
+        label: "Rename",
+        icon: Pencil,
+        disabled: !writable(r) || busy,
+        run: () => {
+          setSelectedId(r.id);
+          setName(r.name);
+          setError("");
+          setEdit({ kind: "rename", resource: r });
+        },
       },
-    },
-    {
-      label: "Move to…",
-      icon: MoveRight,
-      disabled: !writable(r) || busy,
-      run: () => {
-        setError("");
-        setDestination(null);
-        setDestinationName(r.name);
-        setRelocate({ resource: r, copy: false });
+      {
+        label: "Move to…",
+        icon: MoveRight,
+        disabled: !writable(r) || busy,
+        run: () => {
+          setError("");
+          setDestination(null);
+          setDestinationName(r.name);
+          setRelocate({ resource: r, copy: false });
+        },
       },
-    },
-    {
-      label: "Copy to…",
-      icon: Copy,
-      disabled: r.parentId === null || busy,
-      run: () => {
-        setError("");
-        setDestination(null);
-        setDestinationName(r.name);
-        setRelocate({ resource: r, copy: true });
+      {
+        label: "Copy to…",
+        icon: Copy,
+        disabled: r.parentId === null || busy,
+        run: () => {
+          setError("");
+          setDestination(null);
+          setDestinationName(r.name);
+          setRelocate({ resource: r, copy: true });
+        },
       },
-    },
-    {
-      label: "Delete",
-      icon: Trash2,
-      destructive: true,
-      disabled: !writable(r) || busy,
-      run: () => {
-        setError("");
-        setDeleting(r);
+      {
+        label: "Delete",
+        icon: Trash2,
+        destructive: true,
+        disabled: !writable(r) || busy,
+        run: () => {
+          setError("");
+          setDeleting(r);
+        },
       },
-    },
-  ];
-  const columns: ColumnDef<Resource>[] = [
-    {
-      id: "name",
-      header: "Name",
-      cell: ({ row }) => {
-        const r = row.original,
-          Icon = itemIcon(r);
-        return (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              navigateFolder(r);
-            }}
-            className="flex w-full min-w-0 items-center gap-3 text-left"
-          >
-            <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-foreground">
-              <Icon className="size-4" />
-            </span>
-            <span className="min-w-0 flex flex-col gap-0.5">
-              <span className="truncate font-medium">{r.name}</span>
-              {category && <span className="truncate text-xs text-muted-foreground">{r.path}</span>}
-            </span>
-          </button>
-        );
+    ],
+    [busy, navigateFolder, writable],
+  );
+  const columns = useMemo<ColumnDef<Resource>[]>(
+    () => [
+      {
+        id: "name",
+        header: "Name",
+        cell: ({ row }) => {
+          const r = row.original,
+            Icon = itemIcon(r);
+          return (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                navigateFolder(r);
+              }}
+              className="flex w-full min-w-0 items-center gap-3 text-left"
+            >
+              <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-foreground">
+                <Icon className="size-4" />
+              </span>
+              <span className="min-w-0 flex flex-col gap-0.5">
+                <span className="truncate font-medium">{r.name}</span>
+                {category && (
+                  <span className="truncate text-xs text-muted-foreground">{r.path}</span>
+                )}
+              </span>
+            </button>
+          );
+        },
       },
-    },
-    {
-      id: "type",
-      header: "Type",
-      cell: ({ row }) => <span className="text-muted-foreground">{typeName(row.original)}</span>,
-    },
-    {
-      id: "size",
-      header: "Size",
-      cell: ({ row }) => (
-        <span className="text-muted-foreground tabular-nums">
-          {row.original.kind === "directory" ? "—" : formatBytes(row.original.size)}
-        </span>
-      ),
-    },
-    {
-      id: "modified",
-      header: "Modified",
-      cell: ({ row }) => (
-        <span className="text-muted-foreground whitespace-nowrap">
-          {formatDate(row.original.modifiedAt)}
-        </span>
-      ),
-    },
-    {
-      id: "actions",
-      header: () => <span className="sr-only">Actions</span>,
-      cell: ({ row }) => (
-        <div className="flex justify-end">
-          <ActionMenus actions={actions(row.original)} label={row.original.name} />
-        </div>
-      ),
-    },
-  ];
+      {
+        id: "type",
+        header: "Type",
+        cell: ({ row }) => <span className="text-muted-foreground">{typeName(row.original)}</span>,
+      },
+      {
+        id: "size",
+        header: "Size",
+        cell: ({ row }) => (
+          <span className="text-muted-foreground tabular-nums">
+            {row.original.kind === "directory" ? "—" : formatBytes(row.original.size)}
+          </span>
+        ),
+      },
+      {
+        id: "modified",
+        header: "Modified",
+        cell: ({ row }) => (
+          <span className="text-muted-foreground whitespace-nowrap">
+            {formatDate(row.original.modifiedAt)}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        cell: ({ row }) => (
+          <div className="flex justify-end">
+            <ActionMenus actions={actions(row.original)} label={row.original.name} />
+          </div>
+        ),
+      },
+    ],
+    [category, navigateFolder, actions],
+  );
   const table = useReactTable({
     data: items,
     columns,
     getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
+    autoResetPageIndex: false,
     getRowId: (r) => r.id,
   });
   const counts = categories.map(
