@@ -59,6 +59,20 @@ describe("OpenAPI-shaped mock workspace", () => {
     const moved = relocateResource(next, sessions.admin, "cover", "docs", false);
     expect(moved.resources.find((r) => r.id === "cover")?.parentId).toBe("docs");
   });
+  test("grant display paths follow stable resource IDs across rename, move and removal", () => {
+    const renamed = renameResource(createMockState(), sessions.admin, "shared", "Team");
+    expect(renamed.grants.grants.find((g) => g.resourceId === "shared")?.path).toBe("/ryan/Team");
+    const moved = relocateResource(renamed, sessions.admin, "shared", "docs", false);
+    expect(moved.grants.grants.find((g) => g.resourceId === "shared")?.path).toBe(
+      "/ryan/Documents/Team",
+    );
+    expect(
+      listResources(moved, sessions.user, null, null).items.find((r) => r.id === "shared")?.name,
+    ).toBe("Team");
+    const removed = removeResource(moved, sessions.admin, "shared");
+    expect(removed.grants.grants.find((g) => g.resourceId === "shared")?.path).toBeNull();
+    expect(roots(removed, sessions.user).some((r) => r.id === "shared")).toBe(false);
+  });
   test("mock constraints cover duplicate name and upload cap", () => {
     const s = createMockState();
     expect(() => addResource(s, sessions.admin, "r-ryan", "Documents")).toThrow();

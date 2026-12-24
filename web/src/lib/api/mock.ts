@@ -549,6 +549,21 @@ export function addResource(
     ],
   };
 }
+// Grants bind stable resource IDs; their displayed paths must follow moves/renames.
+function withResources(state: MockState, resources: Resource[]): MockState {
+  const byId = new Map(resources.map((r) => [r.id, r]));
+  return {
+    ...state,
+    resources,
+    grants: {
+      ...state.grants,
+      grants: state.grants.grants.map((g) => {
+        const resource = byId.get(g.resourceId);
+        return resource ? { ...g, path: resource.path } : { ...g, path: null, ownerId: null };
+      }),
+    },
+  };
+}
 export function renameResource(
   state: MockState,
   session: SessionUser,
@@ -568,9 +583,9 @@ export function renameResource(
   if (state.resources.some((x) => x.id !== id && x.parentId === r.parentId && x.name === name))
     throw new Error("That name already exists.");
   const path = r.path.slice(0, r.path.lastIndexOf("/") + 1) + name;
-  return {
-    ...state,
-    resources: state.resources.map((x) =>
+  return withResources(
+    state,
+    state.resources.map((x) =>
       x.id === id
         ? {
             ...x,
@@ -583,7 +598,7 @@ export function renameResource(
           ? { ...x, path: path + x.path.slice(r.path.length) }
           : x,
     ),
-  };
+  );
 }
 export function removeResource(state: MockState, session: SessionUser, id: string): MockState {
   const r = state.resources.find((r) => r.id === id);
@@ -597,7 +612,10 @@ export function removeResource(state: MockState, session: SessionUser, id: strin
   const removed = new Set(
     state.resources.filter((x) => x.id === id || x.path.startsWith(r.path + "/")).map((x) => x.id),
   );
-  return { ...state, resources: state.resources.filter((x) => !removed.has(x.id)) };
+  return withResources(
+    state,
+    state.resources.filter((x) => !removed.has(x.id)),
+  );
 }
 export function relocateResource(
   state: MockState,
@@ -637,11 +655,8 @@ export function relocateResource(
     modifiedAt,
     etag: `"mock-${crypto.randomUUID()}"`,
   }));
-  return {
-    ...state,
-    resources: [
-      ...(copy ? state.resources : state.resources.filter((x) => !ids.has(x.id))),
-      ...changed,
-    ],
-  };
+  return withResources(state, [
+    ...(copy ? state.resources : state.resources.filter((x) => !ids.has(x.id))),
+    ...changed,
+  ]);
 }
