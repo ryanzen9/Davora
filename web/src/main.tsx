@@ -1,0 +1,109 @@
+import React, { Suspense, lazy } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Navigate,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider, useTheme } from "@/lib/theme";
+import { Skeleton } from "@/components/ui/skeleton";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Toaster } from "@/components/ui/sonner";
+import { Workspace } from "@/components/layout/workspace";
+import { MockProvider, useMock } from "@/lib/api/mock-context";
+import type { Category } from "@/lib/api/mock";
+import { FilesPage } from "@/features/files/files";
+const UsersPage = lazy(() =>
+  import("@/features/users/users").then((m) => ({ default: m.UsersPage })),
+);
+const SystemPage = lazy(() =>
+  import("@/features/system/system").then((m) => ({ default: m.SystemPage })),
+);
+function PageSkeleton() {
+  return (
+    <div className="flex flex-col gap-4" aria-label="Loading page">
+      <Skeleton className="h-12 w-1/3" />
+      <Skeleton className="h-28 w-full" />
+      <Skeleton className="h-80 w-full" />
+    </div>
+  );
+}
+function ThemedToaster() {
+  const { resolvedTheme } = useTheme();
+  return <Toaster theme={resolvedTheme} />;
+}
+import "./index.css";
+const rootRoute = createRootRoute({ component: Workspace });
+const indexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/",
+  component: () => <Navigate to="/files" search={{}} replace />,
+});
+const filesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/files",
+  validateSearch: (search: Record<string, unknown>): { folder?: string; category?: Category } => ({
+    folder: typeof search.folder === "string" ? search.folder : undefined,
+    category: ["images", "videos", "documents", "other"].includes(String(search.category))
+      ? (search.category as Category)
+      : undefined,
+  }),
+  component: FilesPage,
+});
+const usersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/users",
+  component: () => {
+    const { session } = useMock();
+    return session.capabilities.manageUsers ? (
+      <Suspense fallback={<PageSkeleton />}>
+        <UsersPage />
+      </Suspense>
+    ) : (
+      <Navigate to="/files" search={{}} replace />
+    );
+  },
+});
+const systemRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/system",
+  component: () => {
+    const { session } = useMock();
+    return session.capabilities.manageSystem ? (
+      <Suspense fallback={<PageSkeleton />}>
+        <SystemPage />
+      </Suspense>
+    ) : (
+      <Navigate to="/files" search={{}} replace />
+    );
+  },
+});
+const router = createRouter({
+  routeTree: rootRoute.addChildren([indexRoute, filesRoute, usersRoute, systemRoute]),
+  defaultNotFoundComponent: () => <Navigate to="/files" search={{}} replace />,
+});
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false, staleTime: 10_000, gcTime: 60_000 } },
+});
+createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <MockProvider>
+          <TooltipProvider>
+            <RouterProvider router={router} />
+            <ThemedToaster />
+          </TooltipProvider>
+        </MockProvider>
+      </QueryClientProvider>
+    </ThemeProvider>
+  </React.StrictMode>,
+);

@@ -1,0 +1,241 @@
+import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import {
+  Activity,
+  ChevronDown,
+  Cloud,
+  FolderOpen,
+  HardDrive,
+  Monitor,
+  Moon,
+  Sun,
+  Users,
+  RotateCcw,
+  ShieldCheck,
+  ChevronRight,
+} from "lucide-react";
+import { useTheme } from "@/lib/theme";
+import { useEffect, useState, type CSSProperties } from "react";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarTrigger,
+  useSidebar,
+} from "@/components/ui/sidebar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Progress } from "@/components/ui/progress";
+import { useMock } from "@/lib/api/mock-context";
+import { formatBytes, usage } from "@/lib/api/mock";
+import { AccountDialog } from "@/features/account/account";
+import { toast } from "sonner";
+
+export function Workspace() {
+  return (
+    <SidebarProvider
+      style={{ "--sidebar-width": "14rem", "--sidebar-width-icon": "4rem" } as CSSProperties}
+    >
+      <WorkspaceContent />
+    </SidebarProvider>
+  );
+}
+function WorkspaceContent() {
+  const { state, session, setRole, reset } = useMock();
+  const { setOpenMobile } = useSidebar();
+  const { resolvedTheme: theme, setTheme } = useTheme();
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  useEffect(() => {
+    document.title = `Davora | ${pathname === "/users" ? "Users" : pathname === "/system" ? "System" : "Files"}`;
+  }, [pathname]);
+  const [account, setAccount] = useState(false);
+  const current = state.users.users.find((u) => u.id === session.id)!;
+  const used = usage(state, current);
+  const nav = [
+    { to: "/files" as const, label: "Files", icon: FolderOpen, show: true },
+    { to: "/users" as const, label: "Users", icon: Users, show: session.capabilities.manageUsers },
+    {
+      to: "/system" as const,
+      label: "System",
+      icon: Activity,
+      show: session.capabilities.manageSystem,
+    },
+  ];
+  return (
+    <>
+      <Sidebar variant="floating" collapsible="icon">
+        <SidebarHeader className="px-3 pt-4 pb-5">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton size="lg" asChild>
+                <Link to="/files" search={{}} onClick={() => setOpenMobile(false)}>
+                  <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground">
+                    <Cloud className="size-5" />
+                  </span>
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="text-lg font-semibold tracking-tight leading-5">Davora</span>
+                    <span className="text-[11px] text-muted-foreground">File workspace</span>
+                  </span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarHeader>
+        <SidebarContent>
+          <SidebarGroup>
+            <SidebarGroupLabel>Workspace</SidebarGroupLabel>
+            <SidebarMenu>
+              {nav
+                .filter((n) => n.show)
+                .map((n) => (
+                  <SidebarMenuItem key={n.to}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={pathname === n.to || pathname.startsWith(n.to + "/")}
+                      tooltip={n.label}
+                      className="h-10"
+                    >
+                      <Link to={n.to} search={{}} onClick={() => setOpenMobile(false)}>
+                        <n.icon />
+                        <span>{n.label}</span>
+                        {pathname === n.to && <ChevronRight className="ml-auto" />}
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+            </SidebarMenu>
+          </SidebarGroup>
+        </SidebarContent>
+        <SidebarFooter className="gap-4 p-3">
+          <section
+            className="group-data-[collapsible=icon]:hidden rounded-xl bg-muted/50 p-3"
+            aria-label="Your storage usage"
+          >
+            <div className="flex items-center gap-2 font-medium text-xs">
+              <HardDrive className="size-4" />
+              Storage
+            </div>
+            <p className="mt-2 text-sm font-semibold tabular-nums">
+              {formatBytes(used.usedBytes)}{" "}
+              <span className="text-xs text-muted-foreground font-normal">
+                {used.quotaBytes === null ? "used" : `of ${formatBytes(used.quotaBytes)}`}
+              </span>
+            </p>
+            {used.quotaBytes !== null && (
+              <Progress
+                className="mt-2 h-1.5"
+                value={Math.min(100, (used.usedBytes / Math.max(1, used.quotaBytes)) * 100)}
+              />
+            )}
+          </section>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <SidebarMenuButton size="lg" tooltip="Account">
+                    <Avatar className="size-8">
+                      <AvatarFallback className="font-semibold">
+                        {session.username.slice(0, 2).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span className="flex min-w-0 flex-1 flex-col gap-1">
+                      <span className="font-medium capitalize truncate">{session.username}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {session.role === "admin" ? "Administrator" : "Member"}
+                      </span>
+                    </span>
+                    <ChevronDown className="ml-auto" />
+                  </SidebarMenuButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="top" align="start" className="min-w-48">
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem onSelect={() => setAccount(true)}>
+                      <ShieldCheck />
+                      WebDAV connections
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => setTheme(theme === "dark" ? "light" : "dark")}
+                    >
+                      {theme === "dark" ? <Sun /> : <Moon />}Toggle theme
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setTheme("system")}>
+                      <Monitor />
+                      System theme
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setRole(session.role === "admin" ? "user" : "admin");
+                        void navigate({ to: "/files", search: {} });
+                        setOpenMobile(false);
+                      }}
+                    >
+                      <Users />
+                      Preview as {session.role === "admin" ? "member" : "administrator"}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        reset();
+                        void navigate({ to: "/files", search: {} });
+                        toast.success("Mock workspace reset");
+                      }}
+                    >
+                      <RotateCcw />
+                      Reset mock data
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarFooter>
+      </Sidebar>
+      <main className="flex min-w-0 flex-1 flex-col gap-5 p-4 md:pl-2 md:pr-6 md:py-5">
+        <header className="flex items-center justify-between gap-4 h-10">
+          <div className="flex items-center gap-3 min-w-0">
+            <SidebarTrigger />
+            <span className="text-sm text-muted-foreground hidden sm:inline">Workspace</span>
+            <ChevronRight className="size-3 text-muted-foreground hidden sm:block" />
+            <span className="text-sm font-medium">
+              {pathname === "/users" ? "Users" : pathname === "/system" ? "System" : "Files"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Badge variant="outline" className="gap-1.5">
+              <span className="size-1.5 rounded-full bg-muted-foreground" />
+              Mock mode
+            </Badge>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Toggle theme"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            >
+              {theme === "dark" ? <Sun /> : <Moon />}
+            </Button>
+          </div>
+        </header>
+        <Outlet />
+      </main>
+      <AccountDialog open={account} onOpenChange={setAccount} />
+    </>
+  );
+}
