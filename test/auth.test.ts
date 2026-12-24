@@ -70,6 +70,17 @@ it("enforces authentication, isolated credentials, write and management scopes, 
         .filter(Boolean)
         .map((statement) => env.DB.prepare(statement)),
     );
+    const resources = readFileSync(
+      new NodeURL("../migrations/0002_resources.sql", import.meta.url),
+      "utf8",
+    );
+    await env.DB.batch(
+      resources
+        .split(";")
+        .map((statement) => statement.trim())
+        .filter(Boolean)
+        .map((statement) => env.DB.prepare(statement)),
+    );
     let alice: User, bob: User, reader: Credential, writer: Credential, manager: Credential;
     await t.test("rejects anonymous and insecure requests; provisions isolated users", async () => {
       const anonymous = await request("/dav/");
@@ -113,12 +124,12 @@ it("enforces authentication, isolated credentials, write and management scopes, 
     );
 
     await t.test("restricts source and destination paths and access methods", async () => {
-      assert.equal((await dav("/docs/file", alice.username, reader.secret)).status, 501);
+      assert.equal((await dav("/docs/file", alice.username, reader.secret)).status, 404);
       assert.equal((await dav("/docs/file", bob.username, reader.secret)).status, 401);
       assert.equal((await dav("/docs-other", alice.username, reader.secret)).status, 403);
       assert.equal((await dav("/docs%2Ffile", alice.username, writer.secret)).status, 400);
       assert.equal((await dav("/docs/file", alice.username, reader.secret, "PUT")).status, 403);
-      assert.equal((await dav("/docs/file", alice.username, writer.secret, "PUT")).status, 501);
+      assert.equal((await dav("/docs/file", alice.username, writer.secret, "PUT")).status, 409);
       assert.equal(
         (
           await dav("/docs/file", alice.username, writer.secret, "MOVE", {
@@ -141,7 +152,7 @@ it("enforces authentication, isolated credentials, write and management scopes, 
             Destination: "/dav/docs/copy",
           })
         ).status,
-        501,
+        404,
       );
       assert.equal((await dav("/docs", alice.username, manager.secret)).status, 401);
       assert.equal(
@@ -193,7 +204,7 @@ it("enforces authentication, isolated credentials, write and management scopes, 
           204,
         );
         assert.equal((await dav("/docs/file", alice.username, reader.secret)).status, 401);
-        assert.equal((await dav("/docs/file", alice.username, writer.secret)).status, 501);
+        assert.equal((await dav("/docs/file", alice.username, writer.secret)).status, 404);
         assert.equal((await root("/users/" + alice.id, "PATCH", { disabled: true })).status, 200);
         assert.equal((await dav("/docs/file", alice.username, writer.secret)).status, 401);
         assert.equal(

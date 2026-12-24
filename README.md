@@ -1,6 +1,6 @@
 # Davora
 
-基于 Hono 和 Cloudflare Workers 的 WebDAV 服务。当前版本在 [RYA-2](https://linear.app/ryanzeng/issue/RYA-2/initialize-davora-project) 工程初始化的基础上加入 [RYA-3](https://linear.app/ryanzeng/issue/RYA-3/implement-authentication-and-access-authorization) 身份认证与访问授权。WebDAV 文件操作、资源业务表和管理后台尚未实现。
+基于 Hono 和 Cloudflare Workers 的 WebDAV 服务。当前版本在 [RYA-2](https://linear.app/ryanzeng/issue/RYA-2/initialize-davora-project) 工程初始化的基础上加入 [RYA-3](https://linear.app/ryanzeng/issue/RYA-3/implement-authentication-and-access-authorization) 身份认证与访问授权。RYA-4 开发分支实现核心 WebDAV 文件与目录操作，Finder 读写验收仍待完成。Web 管理界面和增量同步尚未实现。
 
 ## 本地开发
 
@@ -39,7 +39,7 @@ bun run dev
 
 ## 认证与访问授权（RYA-3）
 
-Davora 的 WebDAV 入口为 /dav/，管理接口位于 /api/admin。当前仅实现鉴权和凭据管理；认证成功的 /dav 请求在 WebDAV 文件操作实现前返回 501。/ping 保持公开。认证请求仅接受 HTTPS；本地验证可使用 HTTPS 的 Wrangler 或集成测试。
+Davora 的 WebDAV 入口为 /dav/，管理接口位于 /api/admin。认证后的 /dav 请求进入 WebDAV 文件与目录服务。/ping 保持公开。认证请求仅接受 HTTPS；本地验证可使用 HTTPS 的 Wrangler 或集成测试。
 
 初始化 D1：
 
@@ -57,4 +57,18 @@ Davora 的 WebDAV 入口为 /dav/，管理接口位于 /api/admin。当前仅实
 
 客户端使用用户 username 和签发的 secret 作为 HTTPS Basic 凭据。read 为只读，write 为读写；scope 为相对于独立用户空间的目录路径（例如 /docs，客户端应挂载 /dav/docs/）。manage 是专用的作用域管理凭据，以 Bearer 访问同一用户授权目录下的普通凭据签发、查询及撤销接口，不支持文件访问或创建更高权限的凭据。根管理员令牌只能用于管理接口，不是 WebDAV 文件凭据。不要把凭据放入 URL、日志或仓库。
 
-路径在服务端解码一次，拒绝编码分隔符、非法片段和越权源/目标。后续 WebDAV handler 必须使用鉴权上下文的 userId 与规范化 resourcePath，与 D1/R2 隔离模型保持一致。当前实现 HTTPS Basic 兼容入口，不宣称完整 RFC 4918 Class 1 / Class 2 合规；Digest、生产限流、更多审计和真实客户端验收仍需后续实现。
+路径在服务端解码一次，拒绝编码分隔符、非法片段和越权源/目标。WebDAV handler 使用鉴权上下文的 userId 与规范化 resourcePath，与 D1/R2 隔离模型保持一致。当前实现 HTTPS Basic 兼容入口，不宣称完整 RFC 4918 Class 1 / Class 2 合规；Digest、生产限流、更多审计和真实客户端验收仍需后续实现。
+
+## 核心 WebDAV 文件管理（RYA-4）
+
+在本地测试数据库应用全部 migration 后使用 HTTPS WebDAV 入口 /dav/。根目录自动初始化；使用根作用域读写 app password 创建子目录。目录作用域凭据只可访问已创建的授权目录。
+
+- 支持 OPTIONS、PROPFIND（Depth 0/1，标准 live properties）、PROPPATCH（displayname 与纯文本自定义属性，原子更新）、GET、HEAD、PUT、MKCOL、DELETE、COPY、MOVE、基础独占写 LOCK/UNLOCK 与锁刷新。支持 Unicode NFC、空格、Range 单区间以及 HTTP ETag、If-Match、If-None-Match 条件。
+- 每个用户有独立资源空间。D1 是目录、稳定资源 ID 和版本的唯一权威；R2 对象使用不可变随机 key。COPY 复用不可变对象，后续 PUT 写新 key，MOVE 不改内容 key。
+- PUT 先暂存 R2，再使用 D1 原子批处理检查空间 revision 并发布元数据。并发变更返回 409，已过期的 HTTP 条件返回 412。D1 响应丢失时先查同事务回执，不会删除可能已成功发布的内容。失败的上传及已删除资源的内容在 D1 确认无引用后延期回收。
+- 默认 cron 每天 03:00 UTC 检查最多 100 个候选对象；首次确认无引用后至少等待 24 小时再退休并删除，只处理 Davora 自己记录过的 key。退休标记阻止迟到上传被发布；R2 删除失败会在下次重试。生产部署前应先迁移 D1 并核验此定时任务所使用的存储绑定。
+- 当前限制：16 MiB 单文件上传（已知长度流式；未知长度有界缓冲）；单层最多 500 条 PROPFIND；每次最多 80 个递归成员；XML 64 KiB、256 节点、16 层；路径最多 2048 字符。拒绝无限深 PROPFIND、部分 PUT、结构化 dead properties，以及尚未支持的锁扩展。锁最长 3600 秒。未宣称完整 RFC 4918 Class 1/2 合规，OPTIONS 暂不公布 Class 2。
+- 自动化使用本地 D1/R2 绑定，覆盖文件 CRUD、跨用户隔离、只读权限、复制/移动、属性、锁、条件请求、失败恢复和垃圾回收。真实回环 HTTPS curl 验证已通过（测试专用自签名证书，仅对回环 curl 禁用校验证书）；实际 macOS 原生挂载未成功，本地证书未受信且 mount_webdav 返回 22，未修改系统证书信任。Finder 读写不可视为通过。需在受信 HTTPS 测试端点进一步验证 Finder 的挂载、浏览、上传、原地编辑/保存/重开、重命名、删除以及锁协议兼容。
+- 多端变更一致性、精确并发冲突语义及变更记录由 RYA-5 完善；离线同步、RFC 6578 增量同步不在本阶段。
+
+参考：[RFC 4918](https://www.rfc-editor.org/rfc/rfc4918.html)、[Cloudflare D1 batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)、[D1 重试](https://developers.cloudflare.com/d1/best-practices/retry-queries/)、[R2 Workers API](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)。
