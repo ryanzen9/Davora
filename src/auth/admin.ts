@@ -19,9 +19,12 @@ type CredentialRecord = {
   permission: Permission;
   createdAt: string;
   revokedAt: string | null;
+  grantId: string | null;
+  scopeResourceId: string | null;
+  effectiveScope: string | null;
 };
 const CREDENTIAL_COLUMNS =
-  "id, user_id AS userId, label, scope_path AS scope, permission, created_at AS createdAt, revoked_at AS revokedAt";
+  "c.id, c.user_id AS userId, c.label, COALESCE(a.scope,c.scope_path) AS scope, c.permission, c.created_at AS createdAt, c.revoked_at AS revokedAt, c.grant_id AS grantId,c.scope_resource_id AS scopeResourceId,a.scope AS effectiveScope";
 
 function canManage(
   admin: Administrator,
@@ -129,13 +132,18 @@ admin.get("/users/:userId/credentials", async (c) => {
   const user = await c.env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first();
   if (!user) return c.json({ error: "User not found" }, 404);
   const { results } = await c.env.DB.prepare(
-    "SELECT " + CREDENTIAL_COLUMNS + " FROM credentials WHERE user_id = ? ORDER BY created_at, id",
+    "SELECT " +
+      CREDENTIAL_COLUMNS +
+      " FROM credentials c LEFT JOIN dav_credential_access a ON a.id=c.id WHERE c.user_id = ? ORDER BY c.created_at, c.id",
   )
     .bind(userId)
     .all<CredentialRecord>();
   return c.json({
-    credentials: results.filter((record) =>
-      canManage(administrator, userId, record.scope, record.permission),
+    credentials: results.filter(
+      (record) =>
+        (administrator.kind === "root" ||
+          (!record.grantId && (!record.scopeResourceId || record.effectiveScope))) &&
+        canManage(administrator, userId, record.scope, record.permission),
     ),
   });
 });
@@ -184,12 +192,18 @@ admin.delete("/users/:userId/credentials/:credentialId", async (c) => {
   if (administrator.kind !== "root" && administrator.principal.userId !== userId)
     return c.json({ error: "Forbidden" }, 403);
   const credential = await c.env.DB.prepare(
-    "SELECT " + CREDENTIAL_COLUMNS + " FROM credentials WHERE id = ? AND user_id = ?",
+    "SELECT " +
+      CREDENTIAL_COLUMNS +
+      " FROM credentials c LEFT JOIN dav_credential_access a ON a.id=c.id WHERE c.id = ? AND c.user_id = ?",
   )
     .bind(c.req.param("credentialId"), userId)
     .first<CredentialRecord>();
   if (!credential) return c.json({ error: "Credential not found" }, 404);
-  if (!canManage(administrator, userId, credential.scope, credential.permission))
+  if (
+    (administrator.kind !== "root" &&
+      (credential.grantId || (credential.scopeResourceId && !credential.effectiveScope))) ||
+    !canManage(administrator, userId, credential.scope, credential.permission)
+  )
     return c.json({ error: "Forbidden" }, 403);
   await c.env.DB.prepare(
     "UPDATE credentials SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP) WHERE id = ?",

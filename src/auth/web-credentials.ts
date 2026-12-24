@@ -4,7 +4,7 @@ import { mintSecret, secretHash } from "./credentials.ts";
 import { normalizePath } from "./paths.ts";
 import { readObject } from "./admin.ts";
 import { requireWebSession, requireWebAdmin } from "./session.ts";
-import { sessionCondition } from "./accounts.ts";
+import { sessionCondition, pageLimit } from "./accounts.ts";
 
 type Credential = {
   id: string;
@@ -14,21 +14,26 @@ type Credential = {
   permission: "read" | "write";
   createdAt: string;
   revokedAt: string | null;
+  resourceId: string | null;
+  grantId: string | null;
 };
 const COLUMNS =
-  "id,user_id AS userId,scope_path AS scope,label,permission,created_at AS createdAt,revoked_at AS revokedAt";
+  "id,user_id AS userId,scope_path AS scope,label,permission,created_at AS createdAt,revoked_at AS revokedAt,scope_resource_id AS resourceId,grant_id AS grantId";
 async function list(c: Context<AppEnv>, userId: string) {
   const user = await c.env.DB.prepare("SELECT id FROM users WHERE id=?").bind(userId).first();
   if (!user) return c.json({ error: "User not found" }, 404);
+  const limit = pageLimit(c.req.query("limit")),
+    cursor = c.req.query("cursor") ?? "";
+  if (!limit || cursor.length > 128) return c.json({ error: "Invalid pagination" }, 400);
   const { results } = await c.env.DB.prepare(
-    "SELECT " +
-      COLUMNS +
-      " FROM credentials WHERE user_id=? AND permission IN ('read','write') ORDER BY created_at,id LIMIT 501",
+    "SELECT c.id,c.user_id AS userId,COALESCE(a.scope,c.scope_path) AS scope,c.label,COALESCE(a.permission,c.permission) AS permission,c.created_at AS createdAt,c.revoked_at AS revokedAt,c.scope_resource_id AS resourceId,c.grant_id AS grantId,a.id IS NOT NULL AS active FROM credentials c LEFT JOIN dav_credential_access a ON a.id=c.id WHERE c.user_id=? AND c.permission IN ('read','write') AND c.id>? ORDER BY c.id LIMIT ?",
   )
-    .bind(userId)
+    .bind(userId, cursor, limit + 1)
     .all<Credential>();
-  if (results.length > 500) return c.json({ error: "Credential list limit exceeded" }, 507);
-  return c.json({ credentials: results });
+  return c.json({
+    credentials: results.slice(0, limit),
+    nextCursor: results.length > limit ? results[limit - 1].id : null,
+  });
 }
 async function create(c: Context<AppEnv>, userId: string, admin: boolean) {
   const body = await readObject(c);
@@ -38,40 +43,48 @@ async function create(c: Context<AppEnv>, userId: string, admin: boolean) {
     !body.label.trim() ||
     body.label.length > 120 ||
     (body.permission !== "read" && body.permission !== "write") ||
-    typeof body.scope !== "string"
+    (typeof body.scope === "string") === (typeof body.resourceId === "string")
   )
-    return c.json({ error: "Invalid credential" }, 400);
-  let scope: string;
-  try {
-    scope = normalizePath(body.scope);
-    if (scope.length > 2048) throw Error("too long");
-  } catch {
-    return c.json({ error: "Invalid scope" }, 400);
+    return c.json({ error: "Invalid credential: specify scope or resourceId" }, 400);
+  const resourceId = typeof body.resourceId === "string" ? body.resourceId : null;
+  let scope: string | null = null;
+  if (typeof body.scope === "string") {
+    try {
+      scope = normalizePath(body.scope);
+      if (scope.length > 2048) throw Error("too long");
+    } catch {
+      return c.json({ error: "Invalid scope" }, 400);
+    }
   }
-  const user = await c.env.DB.prepare("SELECT id FROM users WHERE id=? AND disabled_at IS NULL")
-    .bind(userId)
-    .first();
-  if (!user) return c.json({ error: "Active user not found" }, 404);
   const id = crypto.randomUUID(),
     secret = mintSecret(),
     guard = sessionCondition(c, admin);
-  // The authorization and existence of the target directory are checked again
-  // in the insert statement. RYA-9 extends this resolver to directory grants.
+  // Resolve the target directory and account permission in the same INSERT
+  // transaction. A resource ID allows a granted cross-account directory.
   const result = await c.env.DB.prepare(
-    "INSERT INTO credentials(id,user_id,label,secret_hash,scope_path,permission) SELECT ?,id,?,?,?,? FROM users WHERE id=? AND disabled_at IS NULL AND EXISTS(SELECT 1 FROM dav_resources WHERE user_id=? AND path=? AND kind='directory') AND " +
+    `WITH eligible AS (
+    SELECT r.id,r.path,NULL AS grant_id FROM dav_resources r WHERE r.user_id=? AND r.kind='directory' AND ((? IS NOT NULL AND r.id=?) OR (? IS NULL AND r.path=?))
+    UNION ALL SELECT r.id,r.path,g.id FROM directory_grants g JOIN dav_resources gr ON gr.id=g.resource_id AND gr.kind='directory' JOIN dav_resources r ON r.id=? AND r.kind='directory' AND r.user_id=gr.user_id AND (gr.path='/' OR r.path=gr.path OR substr(r.path,1,length(gr.path)+1)=gr.path||'/') WHERE g.user_id=? AND g.revoked_at IS NULL AND (g.permission='write' OR ?='read')
+    ) INSERT INTO credentials(id,user_id,label,secret_hash,scope_path,permission,scope_resource_id,grant_id)
+    SELECT ?,u.id,?,?,eligible.path,?,eligible.id,eligible.grant_id FROM eligible JOIN users u ON u.id=? AND u.disabled_at IS NULL WHERE ` +
       guard.sql +
-      " RETURNING " +
+      ` ORDER BY eligible.grant_id LIMIT 1 RETURNING ` +
       COLUMNS,
   )
     .bind(
+      userId,
+      resourceId,
+      resourceId,
+      resourceId,
+      scope,
+      resourceId,
+      userId,
+      body.permission,
       id,
       body.label.trim(),
       await secretHash(secret),
-      scope,
       body.permission,
       userId,
-      userId,
-      scope,
       ...guard.binds,
     )
     .first<Credential>();
@@ -101,9 +114,7 @@ personalCredentials.get("/connection-info", async (c) => {
   const id = c.req.query("credentialId");
   const credential = id
     ? await c.env.DB.prepare(
-        "SELECT " +
-          COLUMNS +
-          " FROM credentials WHERE id=? AND user_id=? AND revoked_at IS NULL AND permission IN ('read','write')",
+        "SELECT id,scope,permission FROM dav_credential_access WHERE id=? AND account_id=? AND permission IN ('read','write')",
       )
         .bind(id, actor.id)
         .first<Credential>()

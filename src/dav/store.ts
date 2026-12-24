@@ -1,3 +1,4 @@
+import type { AccessGuard } from "../auth/resource-access.ts";
 export type Resource = {
   id: string;
   user_id: string;
@@ -36,15 +37,33 @@ export const subtree = "(path = ? OR substr(path,1,length(?)+1) = ? || '/')";
 export class Store {
   readonly db: D1Database;
   readonly user: string;
-  constructor(db: D1Database, user: string) {
+  readonly guard?: AccessGuard;
+  constructor(db: D1Database, user: string, guard?: AccessGuard) {
     this.db = db;
     this.user = user;
+    this.guard = guard;
   }
 
   statement(sql: string, ...args: unknown[]) {
     return this.db.prepare(sql).bind(...args);
   }
 
+  get guardSql() {
+    return this.guard ? " AND (" + this.guard.sql + ")" : "";
+  }
+  get guardValues() {
+    return this.guard?.values ?? [];
+  }
+  async checkAccess() {
+    if (
+      this.guard &&
+      !(await this.statement(
+        "SELECT 1 AS allowed WHERE " + this.guard.sql,
+        ...this.guard.values,
+      ).first())
+    )
+      throw new DavError(403, "Access changed");
+  }
   async initialize() {
     if (await this.statement("SELECT user_id FROM dav_spaces WHERE user_id=?", this.user).first())
       return;
@@ -72,9 +91,10 @@ export class Store {
 
   get(path: string) {
     return this.statement(
-      "SELECT * FROM dav_resources WHERE user_id=? AND path=?",
+      "SELECT * FROM dav_resources WHERE user_id=? AND path=?" + this.guardSql,
       this.user,
       path,
+      ...this.guardValues,
     ).first<Resource>();
   }
 
@@ -83,12 +103,15 @@ export class Store {
     // If the target is moved concurrently, a stale parent ID must never cause
     // paths outside the requested (possibly scoped) subtree to be returned.
     const { results } = await this.statement(
-      "SELECT * FROM dav_resources WHERE user_id=? AND (path=? OR (?='1' AND parent_id=(SELECT id FROM dav_resources WHERE user_id=? AND path=?))) ORDER BY path LIMIT 502",
+      "SELECT * FROM dav_resources WHERE user_id=? AND (path=? OR (?='1' AND parent_id=(SELECT id FROM dav_resources WHERE user_id=? AND path=?)))" +
+        this.guardSql +
+        " ORDER BY path LIMIT 502",
       this.user,
       path,
       depth,
       this.user,
       path,
+      ...this.guardValues,
     ).all<Resource>();
     if (results.length > 501) throw new DavError(507, "Collection listing limit exceeded");
     if (!results.length || results[0].path !== path) throw new DavError(404, "Resource not found");
@@ -99,11 +122,13 @@ export class Store {
     const result = await this.statement(
       "SELECT * FROM dav_resources WHERE user_id=? AND " +
         subtree +
+        this.guardSql +
         " ORDER BY length(path),path LIMIT ?",
       this.user,
       path,
       path,
       path,
+      ...this.guardValues,
       MAX_MEMBERS + 1,
     ).all<Resource>();
     if (result.results.length > MAX_MEMBERS)
@@ -173,11 +198,14 @@ export class Store {
       await this.db.batch([
         // A CHECK constraint aborts the entire transaction on stale snapshots.
         this.statement(
-          "UPDATE dav_spaces SET revision=CASE WHEN revision=? AND (? IS NULL OR EXISTS(SELECT 1 FROM dav_uploads WHERE object_key=? AND user_id=? AND retired_at IS NULL)) THEN revision+1 ELSE -1 END WHERE user_id=?",
+          "UPDATE dav_spaces SET revision=CASE WHEN revision=? AND (? IS NULL OR EXISTS(SELECT 1 FROM dav_uploads WHERE object_key=? AND user_id=? AND retired_at IS NULL))" +
+            this.guardSql +
+            " THEN revision+1 ELSE -1 END WHERE user_id=?",
           revision,
           uploadKey ?? null,
           uploadKey ?? null,
           this.user,
+          ...this.guardValues,
           this.user,
         ),
         ...statements,
@@ -208,6 +236,7 @@ export class Store {
           this.user,
         ).first<{ revision: number; committed: number }>();
         if (outcome?.committed) return;
+        await this.checkAccess();
         // Check receipt and revision in a single read. Reading them separately
         // could misclassify a commit finishing between the two queries as a conflict.
         if (outcome && outcome.revision !== revision) throw new ConcurrentChangeError();

@@ -49,6 +49,12 @@ export async function requireDavAccess(c: AppContext, next: Next) {
   if (!withinScope(path, principal.scope) || (target && !withinScope(target, principal.scope))) {
     return c.json({ error: "Forbidden" }, 403);
   }
+  if (
+    principal.grantId &&
+    ((path === principal.scope && ["DELETE", "MOVE"].includes(c.req.method)) ||
+      target === principal.scope)
+  )
+    return c.json({ error: "Cannot move, delete or replace a grant root" }, 403);
   if (!READ_METHODS.has(c.req.method) && principal.permission !== "write") {
     return c.json({ error: "Forbidden" }, 403);
   }

@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { credentialGuard } from "../auth/resource-access.ts";
 import { authenticateBasic } from "../auth/credentials.ts";
 import type { AppEnv } from "../auth/middleware.ts";
 import { normalizePath, withinScope } from "../auth/paths.ts";
@@ -35,10 +36,13 @@ export async function readChanges(
     if (!/^[a-f0-9]{32}$/.test(cursor)) throw new DavError(410, "Invalid or expired cursor");
     const row = await store
       .statement(
-        "SELECT sequence FROM dav_changes WHERE user_id=? AND cursor=? AND " + filter.sql,
+        "SELECT sequence FROM dav_changes WHERE user_id=? AND cursor=? AND " +
+          filter.sql +
+          store.guardSql,
         store.user,
         cursor,
         ...filter.values,
+        ...store.guardValues,
       )
       .first<{ sequence: number }>();
     if (!row) throw new DavError(410, "Invalid or expired cursor");
@@ -48,10 +52,12 @@ export async function readChanges(
     .statement(
       "SELECT cursor,resource_id,path,kind,action,version,modified_at,changed_at FROM dav_changes WHERE user_id=? AND sequence>? AND " +
         filter.sql +
+        store.guardSql +
         " ORDER BY sequence LIMIT ?",
       store.user,
       after,
       ...filter.values,
+      ...store.guardValues,
       limit + 1,
     )
     .all<Change>();
@@ -84,6 +90,9 @@ export async function handleChanges(c: Context<AppEnv>) {
       c.header("WWW-Authenticate", 'Basic realm="Davora", charset="UTF-8"');
       return c.json({ error: "Unauthorized" }, 401);
     }
+    // Cross-account history needs a separate grant-aware retention/visibility model.
+    if (principal.grantId)
+      return c.json({ error: "Change history unavailable for shared directories" }, 403);
     let scope: string;
     try {
       scope = normalizePath(c.req.query("path") ?? principal.scope);
@@ -101,7 +110,8 @@ export async function handleChanges(c: Context<AppEnv>) {
     if (!/^\d+$/.test(rawLimit) || Number(rawLimit) < 1 || Number(rawLimit) > 200)
       return c.json({ error: "limit must be 1-200" }, 400);
     // Initial reads work for users who have not used /dav yet.
-    const store = new Store(c.env.DB, principal.userId);
+    const store = new Store(c.env.DB, principal.userId, credentialGuard(principal));
+    await store.checkAccess();
     await store.initialize();
     return c.json(await readChanges(store, scope, c.req.query("cursor") ?? null, Number(rawLimit)));
   } catch (error) {
