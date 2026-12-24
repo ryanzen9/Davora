@@ -139,3 +139,16 @@ Authorization: Basic <username:app-password (base64)>
 | DELETE     | `/admin/users/:id/credentials/:credentialId` | 管理员撤销指定用户凭据                                                             |
 
 签发成功仅一次返回 `credential.secret`，后续列表不包含密钥或其摘要。重置网页账户密码不会更改独立 DAV 密码；账号禁用时网页及 DAV 访问均失败，重新启用后旧网页会话仍不可用，尚未撤销的设备凭据仍有效。个人接口不会签发或管理高权限 `manage` 类型旧凭据。跨用户的目录授权由 RYA-9 继续实现。
+
+## 管理后台 API：全局视图和目录授权（RYA-9）
+
+迁移 `0005_grants.sql` 保留原有 D1 用户空间和 R2 内容，不将不同用户的同名目录合并。管理端逻辑全局根包含各用户的根目录；个人视图只包含自己的根目录和管理员明确授予的其他目录。普通用户默认拥有自己空间的读写权；被授权目录有独立的只读/读写权限。跨账号目录授权使用稳定资源 ID，移动时跟随对应目录，删除后不会自动绑定同路径的新目录。
+
+- `GET /api/v1/resources/roots`：返回当前角色可见的根节点及其权限，普通用户不包含未经授权的空间或祖先目录列表。
+- `GET /api/v1/admin/users/:id/grants?limit=50&cursor=...`：分页列出指定用户授权。
+- `POST /api/v1/admin/users/:id/grants`：JSON `{ "resourceId": "<directory-id>", "permission": "read" }`，授予其对其他用户目录的权限。
+- `PATCH /api/v1/admin/users/:id/grants/:grantId`：更新 read/write 权限。
+- `DELETE /api/v1/admin/users/:id/grants/:grantId`：撤销授权。
+- 签发 `/api/v1/credentials` 或管理端凭据时可改用 `resourceId` 取代 `scope`，可选择自己或授权范围内已存在的目录；不能超越用户已有权限。新增网页设备凭据绑定稳定目录 ID，连接信息根据当前路径生成；若目录重命名，使用更新后的连接地址重新挂载。
+
+标准 WebDAV 使用设备持有者用户名和设备密码认证，作用域映射到实际所有者的资源空间。授权降级立即限制写入，撤销/删除目标后原凭据不可用；禁止授权凭据移动、删除、覆盖自身根目录。旧版路径级凭据保持兼容。服务端单条资源读取及 CAS 发布事务均复核凭据权限。跨账号授权暂不开放自定义变更历史 `/api/sync/changes`（避免泄露授权前的旧历史）；普通 WebDAV 刷新仍直接看到最新已提交数据。RYA-10 将以同一权限解析器和文件服务实现管理端 CRUD。

@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import type { AppEnv } from "../auth/middleware.ts";
+import { credentialGuard } from "../auth/resource-access.ts";
 import { destinationPath, withinScope } from "../auth/paths.ts";
 import {
   DavError,
@@ -259,6 +260,7 @@ async function propfind(c: Ctx, store: Store, path: string, active: Lock[]) {
   const resources = await store.listing(path, depth);
 
   const credential = c.get("principal").id;
+  active = active.filter((l) => withinScope(l.path, c.get("principal").scope));
   return multiStatus(
     resources.map((r) => {
       const all = [...LIVE.map((local) => ({ uri: DAV, local })), ...property(r)].filter(
@@ -699,7 +701,7 @@ async function classifyConflict(c: Ctx): Promise<DavError> {
   // We only get here when receipt lookup conclusively showed our transaction did not
   // commit and another revision won. Do not retry a consumed request body.
   const path = c.get("resourcePath");
-  const store = new Store(c.env.DB, c.get("principal").userId);
+  const store = new Store(c.env.DB, c.get("principal").userId, credentialGuard(c.get("principal")));
   try {
     const resource = await store.get(path);
     const conditional = checkConditions(c.req.raw, resource);
@@ -741,7 +743,12 @@ export async function handleDav(c: Ctx) {
         status: 200,
         headers: { Allow: METHODS, DAV: "1", "MS-Author-Via": "DAV" },
       });
-    const store = new Store(c.env.DB, c.get("principal").userId);
+    const store = new Store(
+      c.env.DB,
+      c.get("principal").userId,
+      credentialGuard(c.get("principal")),
+    );
+    await store.checkAccess();
     await store.initialize();
     const revision = await store.revision();
     const resource = await store.get(path);

@@ -436,7 +436,7 @@ it("RYA-5 multi-device state, scope and recovery", async (t) => {
             if (key === "prepare")
               return (sql: string) => {
                 const prepared = target.prepare(sql);
-                if (sql !== "SELECT * FROM dav_resources WHERE user_id=? AND path=?")
+                if (!sql.startsWith("SELECT * FROM dav_resources WHERE user_id=? AND path=?"))
                   return prepared;
                 return new Proxy(prepared, {
                   get(stmt, prop) {

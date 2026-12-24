@@ -4,6 +4,9 @@ export type Bindings = Env & { DAVORA_ADMIN_TOKEN?: string };
 export interface Principal {
   id: string;
   userId: string;
+  accountId?: string;
+  scopeResourceId?: string | null;
+  grantId?: string | null;
   username: string;
   label: string;
   scope: string;
@@ -65,7 +68,7 @@ export async function findPrincipal(db: D1Database, secret: string): Promise<Pri
   if (!TOKEN_FORMAT.test(secret)) return null;
   return db
     .prepare(
-      "SELECT c.id, c.user_id AS userId, u.username, c.label, c.scope_path AS scope, c.permission FROM credentials c JOIN users u ON u.id = c.user_id WHERE c.secret_hash = ? AND c.revoked_at IS NULL AND u.disabled_at IS NULL",
+      "SELECT id,user_id AS userId,account_id AS accountId,username,label,scope,permission,scope_resource_id AS scopeResourceId,grant_id AS grantId FROM dav_credential_access WHERE secret_hash=?",
     )
     .bind(await secretHash(secret))
     .first<Principal>();

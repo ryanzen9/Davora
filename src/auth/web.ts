@@ -3,6 +3,7 @@ import type { AppEnv } from "./middleware.ts";
 import { validUsername, secretHash } from "./credentials.ts";
 import { hashPassword, verifyPassword, validPassword } from "./passwords.ts";
 import { readObject } from "./admin.ts";
+import { grants, roots } from "./grants.ts";
 import { accounts } from "./accounts.ts";
 import { personalCredentials, adminCredentials } from "./web-credentials.ts";
 import {
@@ -154,3 +155,6 @@ web.patch("/auth/password", requireWebSession, async (c) => {
 web.route("/admin", accounts);
 web.route("/admin", adminCredentials);
 web.route("/", personalCredentials);
+
+web.route("/admin", grants);
+web.route("/", roots);
