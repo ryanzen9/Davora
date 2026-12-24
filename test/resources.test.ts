@@ -131,6 +131,19 @@ it("unified REST and WebDAV resource operations preserve IDs, permissions, locks
       [root.id, folder.id],
     );
     let file = second.items[0];
+    await expect(
+      await req("/resources/" + file.id + "/content", "PUT", "bad", a, {
+        "If-Match": file.etag,
+        "Content-Range": "bytes 0-2/11",
+      }),
+      400,
+    );
+    assert.equal(
+      await (
+        await expect(await req("/resources/" + file.id + "/content", "GET", undefined, a), 200)
+      ).text(),
+      "first bytes",
+    );
     const download = await expect(
       await req("/resources/" + file.id + "/content", "GET", undefined, a, { Range: "bytes=0-4" }),
       206,

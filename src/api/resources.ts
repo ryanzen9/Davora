@@ -187,6 +187,7 @@ async function operation(
   for (const key of [
     "Content-Type",
     "Content-Length",
+    "Content-Range",
     "If-Match",
     "If-None-Match",
     "If-Unmodified-Since",
