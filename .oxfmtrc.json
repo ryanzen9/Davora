@@ -1,0 +1,9 @@
+{
+  "ignorePatterns": [
+    "worker-configuration.d.ts",
+    "bun.lock",
+    "wrangler.production.json",
+    "dist/**",
+    ".wrangler/**"
+  ]
+}
