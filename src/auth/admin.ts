@@ -1,0 +1,187 @@
+import { Hono, type Context } from "hono";
+import {
+  mintSecret,
+  secretHash,
+  validPermission,
+  validUsername,
+  type Administrator,
+  type Permission,
+} from "./credentials.ts";
+import { normalizePath, withinScope } from "./paths.ts";
+import { requireAdministrator, type AppEnv } from "./middleware.ts";
+
+type AdminContext = Context<AppEnv>;
+type CredentialRecord = {
+  id: string;
+  userId: string;
+  label: string;
+  scope: string;
+  permission: Permission;
+  createdAt: string;
+  revokedAt: string | null;
+};
+const CREDENTIAL_COLUMNS =
+  "id, user_id AS userId, label, scope_path AS scope, permission, created_at AS createdAt, revoked_at AS revokedAt";
+
+function canManage(
+  admin: Administrator,
+  userId: string,
+  scope: string,
+  permission: Permission,
+): boolean {
+  return (
+    admin.kind === "root" ||
+    (admin.principal.userId === userId &&
+      permission !== "manage" &&
+      withinScope(scope, admin.principal.scope))
+  );
+}
+
+async function readObject(c: AdminContext): Promise<Record<string, unknown> | null> {
+  const maxBytes = 8192;
+  if (Number(c.req.header("Content-Length") ?? 0) > maxBytes) return null;
+  const reader = c.req.raw.body?.getReader();
+  if (!reader) return null;
+  try {
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let input = "";
+    let bytes = 0;
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      bytes += chunk.value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      input += decoder.decode(chunk.value, { stream: true });
+    }
+    input += decoder.decode();
+    const body: unknown = JSON.parse(input);
+    if (typeof body !== "object" || !body || Array.isArray(body)) return null;
+    return body as Record<string, unknown>;
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export const admin = new Hono<AppEnv>();
+admin.use("*", requireAdministrator);
+admin.use("*", async (c, next) => {
+  c.header("Cache-Control", "no-store");
+  return next();
+});
+
+admin.get("/users", async (c) => {
+  if (c.get("administrator").kind !== "root") return c.json({ error: "Forbidden" }, 403);
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, username, created_at AS createdAt, disabled_at AS disabledAt FROM users ORDER BY created_at, id",
+  ).all();
+  return c.json({ users: results });
+});
+
+admin.post("/users", async (c) => {
+  if (c.get("administrator").kind !== "root") return c.json({ error: "Forbidden" }, 403);
+  const body = await readObject(c);
+  if (!body || !validUsername(body.username)) return c.json({ error: "Invalid username" }, 400);
+  const id = crypto.randomUUID();
+  const result = await c.env.DB.prepare(
+    "INSERT INTO users(id, username) VALUES (?, ?) ON CONFLICT(username) DO NOTHING",
+  )
+    .bind(id, body.username)
+    .run();
+  if (result.meta.changes !== 1) return c.json({ error: "Username already exists" }, 409);
+  return c.json({ id, username: body.username }, 201);
+});
+
+admin.patch("/users/:userId", async (c) => {
+  if (c.get("administrator").kind !== "root") return c.json({ error: "Forbidden" }, 403);
+  const body = await readObject(c);
+  if (!body || typeof body.disabled !== "boolean")
+    return c.json({ error: "Invalid disabled flag" }, 400);
+  const result = await c.env.DB.prepare("UPDATE users SET disabled_at = ? WHERE id = ?")
+    .bind(body.disabled ? new Date().toISOString() : null, c.req.param("userId"))
+    .run();
+  if (result.meta.changes !== 1) return c.json({ error: "User not found" }, 404);
+  return c.json({ disabled: body.disabled });
+});
+
+admin.get("/users/:userId/credentials", async (c) => {
+  const userId = c.req.param("userId");
+  const administrator = c.get("administrator");
+  if (administrator.kind !== "root" && administrator.principal.userId !== userId)
+    return c.json({ error: "Forbidden" }, 403);
+  const user = await c.env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first();
+  if (!user) return c.json({ error: "User not found" }, 404);
+  const { results } = await c.env.DB.prepare(
+    "SELECT " + CREDENTIAL_COLUMNS + " FROM credentials WHERE user_id = ? ORDER BY created_at, id",
+  )
+    .bind(userId)
+    .all<CredentialRecord>();
+  return c.json({
+    credentials: results.filter((record) =>
+      canManage(administrator, userId, record.scope, record.permission),
+    ),
+  });
+});
+
+admin.post("/users/:userId/credentials", async (c) => {
+  const userId = c.req.param("userId");
+  const body = await readObject(c);
+  if (
+    !body ||
+    typeof body.label !== "string" ||
+    body.label.trim().length === 0 ||
+    body.label.length > 120 ||
+    !validPermission(body.permission)
+  ) {
+    return c.json({ error: "Invalid credential" }, 400);
+  }
+  let scope: string;
+  try {
+    if (typeof body.scope !== "string") throw new Error("Missing scope");
+    scope = normalizePath(body.scope);
+  } catch {
+    return c.json({ error: "Invalid scope" }, 400);
+  }
+  if (!canManage(c.get("administrator"), userId, scope, body.permission))
+    return c.json({ error: "Forbidden" }, 403);
+  const user = await c.env.DB.prepare("SELECT id FROM users WHERE id = ? AND disabled_at IS NULL")
+    .bind(userId)
+    .first();
+  if (!user) return c.json({ error: "Active user not found" }, 404);
+  const id = crypto.randomUUID();
+  const secret = mintSecret();
+  await c.env.DB.prepare(
+    "INSERT INTO credentials (id, user_id, label, secret_hash, scope_path, permission) VALUES (?, ?, ?, ?, ?, ?)",
+  )
+    .bind(id, userId, body.label.trim(), await secretHash(secret), scope, body.permission)
+    .run();
+  return c.json(
+    { id, userId, label: body.label.trim(), scope, permission: body.permission, secret },
+    201,
+  );
+});
+
+admin.delete("/users/:userId/credentials/:credentialId", async (c) => {
+  const userId = c.req.param("userId");
+  const administrator = c.get("administrator");
+  if (administrator.kind !== "root" && administrator.principal.userId !== userId)
+    return c.json({ error: "Forbidden" }, 403);
+  const credential = await c.env.DB.prepare(
+    "SELECT " + CREDENTIAL_COLUMNS + " FROM credentials WHERE id = ? AND user_id = ?",
+  )
+    .bind(c.req.param("credentialId"), userId)
+    .first<CredentialRecord>();
+  if (!credential) return c.json({ error: "Credential not found" }, 404);
+  if (!canManage(administrator, userId, credential.scope, credential.permission))
+    return c.json({ error: "Forbidden" }, 403);
+  await c.env.DB.prepare(
+    "UPDATE credentials SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP) WHERE id = ?",
+  )
+    .bind(credential.id)
+    .run();
+  return c.body(null, 204);
+});
