@@ -1,7 +1,15 @@
 import type { Context } from "hono";
 import type { AppEnv } from "../auth/middleware.ts";
 import { destinationPath, withinScope } from "../auth/paths.ts";
-import { DavError, Store, type Resource, id, now, parentPath } from "./store.ts";
+import {
+  DavError,
+  ConcurrentChangeError,
+  Store,
+  type Resource,
+  id,
+  now,
+  parentPath,
+} from "./store.ts";
 import {
   DAV,
   type Name,
@@ -67,7 +75,6 @@ function checkConditions(request: Request, resource: Resource | null, read = fal
           : current !== null && (weak ? s.replace(/^W\//, "") : s) === current,
       );
   if (match !== null && !includes(match, false)) throw new DavError(412, "If-Match failed");
-  if (noneMatch !== null && includes(noneMatch, true)) return read ? 304 : 412;
   if (!match && resource && request.headers.has("If-Unmodified-Since")) {
     const date = Date.parse(request.headers.get("If-Unmodified-Since")!);
     if (
@@ -76,6 +83,7 @@ function checkConditions(request: Request, resource: Resource | null, read = fal
     )
       throw new DavError(412, "If-Unmodified-Since failed");
   }
+  if (noneMatch !== null && includes(noneMatch, true)) return read ? 304 : 412;
   if (read && noneMatch === null && resource && request.headers.has("If-Modified-Since")) {
     const date = Date.parse(request.headers.get("If-Modified-Since")!);
     if (
@@ -228,7 +236,7 @@ function valueOf(
   return property(resource).find((p) => sameName(p, name))?.value;
 }
 
-async function propfind(c: Ctx, store: Store, resource: Resource, active: Lock[]) {
+async function propfind(c: Ctx, store: Store, path: string, active: Lock[]) {
   const depth = c.req.header("Depth") ?? "infinity";
   if (depth === "infinity")
     return new Response(
@@ -248,10 +256,8 @@ async function propfind(c: Ctx, store: Store, resource: Resource, active: Lock[]
     throw new DavError(400, "Invalid PROPFIND include");
   if (selection && !["allprop", "propname", "prop"].some((n) => isDav(selection, n)))
     throw new DavError(400, "Invalid PROPFIND selection");
-  const resources = [
-    resource,
-    ...(depth === "1" && resource.kind === "directory" ? await store.children(resource) : []),
-  ];
+  const resources = await store.listing(path, depth);
+
   const credential = c.get("principal").id;
   return multiStatus(
     resources.map((r) => {
@@ -329,9 +335,10 @@ async function proppatch(c: Ctx, store: Store, resource: Resource, revision: num
     throw new DavError(507, "Property storage limit");
   await store.commit(revision, [
     store.statement(
-      "UPDATE dav_resources SET properties=?, modified_at=? WHERE user_id=? AND id=?",
+      "UPDATE dav_resources SET properties=?, modified_at=?, version=? WHERE user_id=? AND id=?",
       JSON.stringify(properties),
       now(),
+      id(),
       store.user,
       resource.id,
     ),
@@ -436,42 +443,56 @@ async function put(
   if (type.length > 200) throw new DavError(400, "Content type too long");
   if (c.req.header("Content-Range")) throw new DavError(400, "Partial PUT unsupported");
   await store.stage(key);
-  let stored: R2Object | null;
-  // R2 requires a known-length stream. Buffer only bounded unknown-length requests
-  // and runtimes (such as the Node test proxy) without FixedLengthStream.
-  if (length && Number(length) > 0 && c.req.raw.body && typeof FixedLengthStream !== "undefined") {
-    const stream = new FixedLengthStream(Number(length));
-    const upload = c.req.raw.body.pipeTo(stream.writable);
-    [stored] = await Promise.all([
-      c.env.FILES.put(key, stream.readable, { httpMetadata: { contentType: type } }),
-      upload,
-    ]);
-  } else {
-    const bytes = await readBounded(c.req.raw, MAX_FILE);
-    if (length !== undefined && bytes.byteLength !== Number(length))
-      throw new DavError(400, "Content length mismatch");
-    stored = await c.env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
+  try {
+    let stored: R2Object | null;
+    // R2 requires a known-length stream. Buffer only bounded unknown-length requests
+    // and runtimes (such as the Node test proxy) without FixedLengthStream.
+    if (
+      length &&
+      Number(length) > 0 &&
+      c.req.raw.body &&
+      typeof FixedLengthStream !== "undefined"
+    ) {
+      const stream = new FixedLengthStream(Number(length));
+      const upload = c.req.raw.body.pipeTo(stream.writable);
+      [stored] = await Promise.all([
+        c.env.FILES.put(key, stream.readable, { httpMetadata: { contentType: type } }),
+        upload,
+      ]);
+    } else {
+      const bytes = await readBounded(c.req.raw, MAX_FILE);
+      if (length !== undefined && bytes.byteLength !== Number(length))
+        throw new DavError(400, "Content length mismatch");
+      stored = await c.env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
+    }
+    if (!stored) throw new DavError(503, "Object upload failed");
+    next.object_key = key;
+    next.size = stored.size;
+    next.content_type = type;
+    next.modified_at = now();
+    next.version = id();
+    const operation = resource
+      ? store.statement(
+          "UPDATE dav_resources SET object_key=?,size=?,content_type=?,modified_at=?,version=? WHERE user_id=? AND id=?",
+          key,
+          next.size,
+          type,
+          next.modified_at,
+          next.version,
+          store.user,
+          next.id,
+        )
+      : store.insert(next);
+    await store.commit(revision, [operation, store.touch(parent)], id(), key);
+    return new Response(null, { status: resource ? 204 : 201, headers: { ETag: etag(next) } });
+  } catch (error) {
+    try {
+      await store.requeueRetiredUpload(key);
+    } catch {
+      /* preserve original failure and durable GC marker */
+    }
+    throw error;
   }
-  if (!stored) throw new DavError(503, "Object upload failed");
-  next.object_key = key;
-  next.size = stored.size;
-  next.content_type = type;
-  next.modified_at = now();
-  next.version = id();
-  const operation = resource
-    ? store.statement(
-        "UPDATE dav_resources SET object_key=?,size=?,content_type=?,modified_at=?,version=? WHERE user_id=? AND id=?",
-        key,
-        next.size,
-        type,
-        next.modified_at,
-        next.version,
-        store.user,
-        next.id,
-      )
-    : store.insert(next);
-  await store.commit(revision, [operation, store.touch(parent)], id(), key);
-  return new Response(null, { status: resource ? 204 : 201, headers: { ETag: etag(next) } });
 }
 
 async function relocate(
@@ -529,7 +550,7 @@ async function relocate(
   if (move) {
     statements.push(
       store.statement(
-        "UPDATE dav_resources SET path=?||substr(path,length(?)+1),parent_id=CASE WHEN path=? THEN ? ELSE parent_id END WHERE user_id=? AND (path=? OR substr(path,1,length(?)+1)=?||'/')",
+        "UPDATE dav_resources SET path=?||substr(path,length(?)+1),parent_id=CASE WHEN path=? THEN ? ELSE parent_id END,version=lower(hex(randomblob(16))) WHERE user_id=? AND (path=? OR substr(path,1,length(?)+1)=?||'/')",
         dest,
         path,
         path,
@@ -624,31 +645,42 @@ async function lock(
     };
     const statements: D1PreparedStatement[] = [];
     let uploadKey: string | undefined;
-    if (!resource) {
-      requireLocks(c, active, tokens, [parentPath(path)]);
-      const parent = await store.parent(path);
-      const file = store.resource(path, parent, "file");
-      const key = store.user + "/" + id();
-      uploadKey = key;
-      await store.stage(key);
-      const object = await c.env.FILES.put(key, new Uint8Array(0));
-      if (!object) throw new DavError(503, "Lock resource upload failed");
-      file.object_key = key;
-      file.content_type = "application/octet-stream";
-      statements.push(store.insert(file), store.touch(parent));
+    try {
+      if (!resource) {
+        requireLocks(c, active, tokens, [parentPath(path)]);
+        const parent = await store.parent(path);
+        const file = store.resource(path, parent, "file");
+        const key = store.user + "/" + id();
+        uploadKey = key;
+        await store.stage(key);
+        const object = await c.env.FILES.put(key, new Uint8Array(0));
+        if (!object) throw new DavError(503, "Lock resource upload failed");
+        file.object_key = key;
+        file.content_type = "application/octet-stream";
+        statements.push(store.insert(file), store.touch(parent));
+      }
+      statements.push(
+        store.statement(
+          "INSERT INTO dav_locks(token,user_id,credential_id,path,depth,expires_at) VALUES (?,?,?,?,?,?)",
+          record.token,
+          store.user,
+          record.credential_id,
+          path,
+          record.depth,
+          expires,
+        ),
+      );
+      await store.commit(revision, statements, id(), uploadKey);
+    } catch (error) {
+      if (uploadKey) {
+        try {
+          await store.requeueRetiredUpload(uploadKey);
+        } catch {
+          /* durable GC marker retained */
+        }
+      }
+      throw error;
     }
-    statements.push(
-      store.statement(
-        "INSERT INTO dav_locks(token,user_id,credential_id,path,depth,expires_at) VALUES (?,?,?,?,?,?)",
-        record.token,
-        store.user,
-        record.credential_id,
-        path,
-        record.depth,
-        expires,
-      ),
-    );
-    await store.commit(revision, statements, id(), uploadKey);
   }
   return new Response(
     `<?xml version="1.0"?><D:prop xmlns:D="DAV:"><D:lockdiscovery>${lockXml(record, true)}</D:lockdiscovery></D:prop>`,
@@ -661,6 +693,43 @@ async function lock(
       },
     },
   );
+}
+
+async function classifyConflict(c: Ctx): Promise<DavError> {
+  // We only get here when receipt lookup conclusively showed our transaction did not
+  // commit and another revision won. Do not retry a consumed request body.
+  const path = c.get("resourcePath");
+  const store = new Store(c.env.DB, c.get("principal").userId);
+  try {
+    const resource = await store.get(path);
+    const conditional = checkConditions(c.req.raw, resource);
+    if (conditional) return new DavError(conditional, "Request precondition failed");
+    const active = await locks(store);
+    const tokens = await checkedTokens(c, store, active, path);
+    const method = c.req.method;
+    if (method === "COPY" || method === "MOVE") {
+      const target = destinationPath(c.req.header("Destination")!, new URL(c.req.url));
+      if (c.req.header("Overwrite") === "F" && (await store.get(target)))
+        return new DavError(412, "Destination exists");
+      requireLocks(c, active, tokens, [target], true);
+      requireLocks(c, active, tokens, [parentPath(target)]);
+      if (method === "MOVE") {
+        requireLocks(c, active, tokens, [path], true);
+        requireLocks(c, active, tokens, [parentPath(path)]);
+      }
+    } else if (method === "LOCK") {
+      if (active.some((l) => lockCovers(l, path)) && !tokens.get(path)?.size)
+        return new DavError(423, "Resource locked");
+    } else if (method !== "UNLOCK") {
+      requireLocks(c, active, tokens, [path], method === "DELETE");
+      if (method === "DELETE" || method === "MKCOL" || (method === "PUT" && !resource))
+        requireLocks(c, active, tokens, [parentPath(path)]);
+    }
+    return new ConcurrentChangeError();
+  } catch (error) {
+    if (error instanceof DavError) return error;
+    return new DavError(503, "Conflict state unavailable; refresh before retrying");
+  }
 }
 
 export async function handleDav(c: Ctx) {
@@ -680,8 +749,8 @@ export async function handleDav(c: Ctx) {
     const active = await locks(store);
     const tokens = await checkedTokens(c, store, active, path);
     if (method === "GET" || method === "HEAD" || method === "PROPFIND") {
+      if (method === "PROPFIND") return await propfind(c, store, path, active);
       if (!resource) throw new DavError(404, "Resource not found");
-      if (method === "PROPFIND") return await propfind(c, store, resource, active);
       return await download(c, resource);
     }
     const conditional = checkConditions(c.req.raw, resource);
@@ -749,7 +818,12 @@ export async function handleDav(c: Ctx) {
     }
     return new Response(null, { status: 405, headers: { Allow: METHODS } });
   } catch (error) {
-    if (error instanceof DavError) return c.text(error.message, error.status as 400);
+    const failure = error instanceof ConcurrentChangeError ? await classifyConflict(c) : error;
+    if (failure instanceof DavError)
+      return new Response(failure.message, {
+        status: failure.status,
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+      });
     // Never expose storage errors, which can contain database or object identifiers.
     return c.text("Storage or service unavailable", 503);
   }

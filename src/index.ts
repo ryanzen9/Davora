@@ -3,12 +3,14 @@ import { admin } from "./auth/admin.ts";
 import { requireDavAccess, type AppEnv } from "./auth/middleware.ts";
 
 import { handleDav } from "./dav/handler.ts";
+import { handleChanges } from "./dav/changes.ts";
 import { collectObjects } from "./dav/gc.ts";
 
 const app = new Hono<AppEnv>();
 
 app.get("/ping", (c) => c.text("pong"));
 app.route("/api/admin", admin);
+app.get("/api/sync/changes", handleChanges);
 
 app.use("*", async (c, next) => {
   const path = new URL(c.req.url).pathname;

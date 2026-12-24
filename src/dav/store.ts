@@ -21,6 +21,12 @@ export class DavError extends Error {
   }
 }
 
+export class ConcurrentChangeError extends DavError {
+  constructor() {
+    super(409, "Concurrent change; refresh and retry");
+  }
+}
+
 export const MAX_MEMBERS = 80;
 export const id = () => crypto.randomUUID();
 export const now = () => new Date().toISOString();
@@ -72,15 +78,21 @@ export class Store {
     ).first<Resource>();
   }
 
-  async children(resource: Resource) {
-    const result = await this.statement(
-      "SELECT * FROM dav_resources WHERE user_id=? AND parent_id=? ORDER BY path LIMIT ?",
+  async listing(path: string, depth: "0" | "1") {
+    // Read the target and direct children within the same SQL snapshot.
+    // If the target is moved concurrently, a stale parent ID must never cause
+    // paths outside the requested (possibly scoped) subtree to be returned.
+    const { results } = await this.statement(
+      "SELECT * FROM dav_resources WHERE user_id=? AND (path=? OR (?='1' AND parent_id=(SELECT id FROM dav_resources WHERE user_id=? AND path=?))) ORDER BY path LIMIT 502",
       this.user,
-      resource.id,
-      501,
+      path,
+      depth,
+      this.user,
+      path,
     ).all<Resource>();
-    if (result.results.length > 500) throw new DavError(507, "Collection listing limit exceeded");
-    return result.results;
+    if (results.length > 501) throw new DavError(507, "Collection listing limit exceeded");
+    if (!results.length || results[0].path !== path) throw new DavError(404, "Resource not found");
+    return results;
   }
 
   async members(path: string) {
@@ -189,14 +201,16 @@ export class Store {
       // The remote commit may have succeeded despite a lost response; never delete an uploaded
       // object on this ambiguous path. A receipt is inserted in the same transaction.
       try {
-        const receipt = await this.statement(
-          "SELECT id FROM dav_commits WHERE id=? AND user_id=?",
+        const outcome = await this.statement(
+          "SELECT revision, EXISTS(SELECT 1 FROM dav_commits WHERE id=? AND user_id=?) AS committed FROM dav_spaces WHERE user_id=?",
           operation,
           this.user,
-        ).first();
-        if (receipt) return;
-        if ((await this.revision()) !== revision)
-          throw new DavError(409, "Concurrent change; retry");
+          this.user,
+        ).first<{ revision: number; committed: number }>();
+        if (outcome?.committed) return;
+        // Check receipt and revision in a single read. Reading them separately
+        // could misclassify a commit finishing between the two queries as a conflict.
+        if (outcome && outcome.revision !== revision) throw new ConcurrentChangeError();
       } catch (error) {
         if (error instanceof DavError) throw error;
       }
@@ -210,6 +224,18 @@ export class Store {
       key,
       this.user,
       now(),
+    ).run();
+  }
+
+  async requeueRetiredUpload(key: string) {
+    // A slow upload can finish after a collector already deleted its retired key.
+    // The publication guard makes that key unreachable; arrange another idempotent
+    // cleanup, but never touch a referenced or not-yet-retired object.
+    await this.statement(
+      "UPDATE dav_uploads SET unreferenced_at=retired_at,cleanup_generation=cleanup_generation+1 WHERE user_id=? AND object_key=? AND retired_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM dav_resources WHERE object_key=?)",
+      this.user,
+      key,
+      key,
     ).run();
   }
 

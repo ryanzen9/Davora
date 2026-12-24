@@ -1,9 +1,8 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { URL as NodeURL } from "node:url";
 import { getPlatformProxy } from "wrangler";
 import app from "../src/index.ts";
+import { applyMigrations } from "./migrations.ts";
 import { collectObjects } from "../src/dav/gc.ts";
 import { Store } from "../src/dav/store.ts";
 import { secretHash } from "../src/auth/credentials.ts";
@@ -18,16 +17,7 @@ const prop = (n: string) => "<D:" + n + "/>";
 it("WebDAV operations against isolated D1/R2", async (t) => {
   const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
   try {
-    for (const filename of ["0001_auth.sql", "0002_resources.sql"]) {
-      const sql = readFileSync(new NodeURL("../migrations/" + filename, import.meta.url), "utf8");
-      await env.DB.batch(
-        sql
-          .split(";")
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .map((s) => env.DB.prepare(s)),
-      );
-    }
+    await applyMigrations(env.DB);
     await env.DB.batch([
       env.DB.prepare("INSERT INTO users(id,username) VALUES ('a','alice'),('b','bob')"),
       ...(await Promise.all(
@@ -276,7 +266,7 @@ it("WebDAV operations against isolated D1/R2", async (t) => {
           req("PUT", file, "writer-b", { "If-Match": current }, basic("alice", scopeToken)),
         ]);
         assert.equal(changes.filter((r) => r.status === 204).length, 1);
-        assert.ok(changes.some((r) => r.status === 409 || r.status === 412));
+        assert.ok(changes.some((r) => r.status === 412));
         assert.match(await (await expect(req("GET", file), 200)).text(), /^writer-[ab]$/);
         await expect(req("DELETE", "/bulk-destination", undefined, { Depth: "0" }), 400);
         await expect(req("DELETE", "/bulk-destination"), 204);
