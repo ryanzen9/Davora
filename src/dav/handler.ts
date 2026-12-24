@@ -701,7 +701,11 @@ async function classifyConflict(c: Ctx): Promise<DavError> {
   // We only get here when receipt lookup conclusively showed our transaction did not
   // commit and another revision won. Do not retry a consumed request body.
   const path = c.get("resourcePath");
-  const store = new Store(c.env.DB, c.get("principal").userId, credentialGuard(c.get("principal")));
+  const store = new Store(
+    c.env.DB,
+    c.get("principal").userId,
+    c.get("operationGuard") ?? credentialGuard(c.get("principal")),
+  );
   try {
     const resource = await store.get(path);
     const conditional = checkConditions(c.req.raw, resource);
@@ -746,7 +750,7 @@ export async function handleDav(c: Ctx) {
     const store = new Store(
       c.env.DB,
       c.get("principal").userId,
-      credentialGuard(c.get("principal")),
+      c.get("operationGuard") ?? credentialGuard(c.get("principal")),
     );
     await store.checkAccess();
     await store.initialize();
