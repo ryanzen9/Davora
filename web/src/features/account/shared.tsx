@@ -61,7 +61,7 @@ export function QueryNotice({
     return (
       <div role="alert" className="flex flex-col gap-2 text-sm">
         <p className="text-destructive break-words">{errorMessage(error)}</p>
-        <Button size="sm" variant="outline" onClick={retry}>
+        <Button type="button" size="sm" variant="outline" onClick={retry}>
           Retry
         </Button>
       </div>
