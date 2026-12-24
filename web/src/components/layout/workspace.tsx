@@ -1,4 +1,4 @@
-import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
   Activity,
   ChevronDown,
@@ -9,7 +9,7 @@ import {
   Moon,
   Sun,
   Users,
-  RotateCcw,
+  LogOut,
   ShieldCheck,
   ChevronRight,
 } from "lucide-react";
@@ -29,7 +29,6 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
@@ -41,8 +40,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
-import { useMock } from "@/lib/api/mock-context";
-import { formatBytes, usage } from "@/lib/api/mock";
+import { useSession } from "@/lib/api/session";
+import { api, expectData, errorMessage } from "@/lib/api/client";
+import { useQuery } from "@tanstack/react-query";
+import { formatBytes } from "@/lib/format";
+import { Skeleton } from "@/components/ui/skeleton";
 import { AccountDialog } from "@/features/account/account";
 import { toast } from "sonner";
 
@@ -56,17 +58,20 @@ export function Workspace() {
   );
 }
 function WorkspaceContent() {
-  const { state, session, setRole, reset } = useMock();
+  const { session, logout } = useSession();
   const { setOpenMobile } = useSidebar();
   const { resolvedTheme: theme, setTheme } = useTheme();
-  const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   useEffect(() => {
     document.title = `Davora | ${pathname === "/users" ? "Users" : pathname === "/system" ? "System" : "Files"}`;
   }, [pathname]);
   const [account, setAccount] = useState(false);
-  const current = state.users.users.find((u) => u.id === session.id)!;
-  const used = usage(state, current);
+  const usageQuery = useQuery({
+    queryKey: ["session", session.id, "usage"],
+    queryFn: async ({ signal }) => expectData(await api.GET("/usage", { signal })).usage,
+  });
+  const used = usageQuery.data;
+  const [signingOut, setSigningOut] = useState(false);
   const nav = [
     { to: "/files" as const, label: "Files", icon: FolderOpen, show: true },
     { to: "/users" as const, label: "Users", icon: Users, show: session.capabilities.manageUsers },
@@ -132,12 +137,20 @@ function WorkspaceContent() {
               Storage
             </div>
             <p className="mt-2 text-sm font-semibold tabular-nums">
-              {formatBytes(used.usedBytes)}{" "}
-              <span className="text-xs text-muted-foreground font-normal">
-                {used.quotaBytes === null ? "used" : `of ${formatBytes(used.quotaBytes)}`}
-              </span>
+              {usageQuery.isPending ? (
+                <Skeleton className="h-4 w-24" />
+              ) : usageQuery.isError || !used ? (
+                <span className="text-xs text-muted-foreground">Usage unavailable</span>
+              ) : (
+                <>
+                  {formatBytes(used.usedBytes)}{" "}
+                  <span className="text-xs text-muted-foreground font-normal">
+                    {used.quotaBytes === null ? "used" : `of ${formatBytes(used.quotaBytes)}`}
+                  </span>
+                </>
+              )}
             </p>
-            {used.quotaBytes !== null && (
+            {used && !usageQuery.isError && used.quotaBytes !== null && (
               <Progress
                 className="mt-2 h-1.5"
                 value={Math.min(100, (used.usedBytes / Math.max(1, used.quotaBytes)) * 100)}
@@ -167,7 +180,7 @@ function WorkspaceContent() {
                   <DropdownMenuGroup>
                     <DropdownMenuItem onSelect={() => setAccount(true)}>
                       <ShieldCheck />
-                      WebDAV connections
+                      Account & WebDAV
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onSelect={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -182,24 +195,20 @@ function WorkspaceContent() {
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
                     <DropdownMenuItem
-                      onSelect={() => {
-                        setRole(session.role === "admin" ? "user" : "admin");
-                        void navigate({ to: "/files", search: {} });
-                        setOpenMobile(false);
+                      disabled={signingOut}
+                      onSelect={async () => {
+                        setSigningOut(true);
+                        try {
+                          await logout();
+                        } catch (e) {
+                          toast.error(errorMessage(e));
+                        } finally {
+                          setSigningOut(false);
+                        }
                       }}
                     >
-                      <Users />
-                      Preview as {session.role === "admin" ? "member" : "administrator"}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        reset();
-                        void navigate({ to: "/files", search: {} });
-                        toast.success("Mock workspace reset");
-                      }}
-                    >
-                      <RotateCcw />
-                      Reset mock data
+                      <LogOut />
+                      Sign out
                     </DropdownMenuItem>
                   </DropdownMenuGroup>
                 </DropdownMenuContent>
@@ -219,10 +228,6 @@ function WorkspaceContent() {
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="gap-1.5">
-              <span className="size-1.5 rounded-full bg-muted-foreground" />
-              Mock mode
-            </Badge>
             <Button
               variant="ghost"
               size="icon"

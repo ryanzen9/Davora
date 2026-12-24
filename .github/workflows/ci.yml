@@ -45,7 +45,7 @@ jobs:
       - run: bun run check
 
   deploy:
-    needs: check
+    needs: [check, web-check]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: production
     concurrency: davora-production

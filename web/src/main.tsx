@@ -13,8 +13,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 import { Workspace } from "@/components/layout/workspace";
-import { MockProvider, useMock } from "@/lib/api/mock-context";
-import type { Category } from "@/lib/api/mock";
+import { useSession } from "@/lib/api/session";
+import { AuthGate } from "@/features/auth/auth-gate";
+import type { Category } from "@/lib/api/types";
 import { FilesPage } from "@/features/files/files";
 const UsersPage = lazy(() =>
   import("@/features/users/users").then((m) => ({ default: m.UsersPage })),
@@ -57,7 +58,7 @@ const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/users",
   component: () => {
-    const { session } = useMock();
+    const { session } = useSession();
     return session.capabilities.manageUsers ? (
       <Suspense fallback={<PageSkeleton />}>
         <UsersPage />
@@ -71,7 +72,7 @@ const systemRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/system",
   component: () => {
-    const { session } = useMock();
+    const { session } = useSession();
     return session.capabilities.manageSystem ? (
       <Suspense fallback={<PageSkeleton />}>
         <SystemPage />
@@ -97,12 +98,12 @@ createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
-        <MockProvider>
-          <TooltipProvider>
+        <TooltipProvider>
+          <AuthGate onLogin={() => router.history.replace("/files")}>
             <RouterProvider router={router} />
-            <ThemedToaster />
-          </TooltipProvider>
-        </MockProvider>
+          </AuthGate>
+          <ThemedToaster />
+        </TooltipProvider>
       </QueryClientProvider>
     </ThemeProvider>
   </React.StrictMode>,

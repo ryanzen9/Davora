@@ -21,7 +21,7 @@ export function expectOk(result: { response: Response; error?: unknown }): void 
   if (
     status === 401 &&
     typeof window !== "undefined" &&
-    !/\/api\/v1\/(auth\/(login|me)|setup)(?:\?|$)/.test(url)
+    !/\/api\/v1\/(auth\/(login|me|password)|setup)(?:\?|$)/.test(url)
   )
     window.dispatchEvent(new Event("davora:session-expired"));
   const e = result.error;
