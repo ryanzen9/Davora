@@ -137,6 +137,16 @@ it("system health, quota and usage share the DAV/REST commit transaction; audit 
     assert.equal((await usage()).usedBytes, 6);
     assert.equal((await usage()).fileCount, 2);
     await setQuota(null);
+    await exp(await dav("PUT", "small.txt", "ab"), 201);
+    await exp(await dav("PUT", "big.txt", "1234"), 201);
+    await setQuota(1);
+    // Net-reducing overwrite is allowed even when still above the lowered quota.
+    await exp(await dav("COPY", "small.txt", undefined, { Destination: "/dav/big.txt" }), 204);
+    assert.equal((await usage()).usedBytes, 10);
+    await exp(await dav("DELETE", "small.txt"), 204);
+    await exp(await dav("DELETE", "big.txt"), 204);
+    await setQuota(null);
+
     await exp(await dav("MKCOL", "nested"), 201);
     await exp(await dav("PUT", "nested/test.txt", "123"), 201);
     assert.equal((await usage()).usedBytes, 9);

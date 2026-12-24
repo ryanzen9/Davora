@@ -4,7 +4,8 @@ ALTER TABLE users ADD COLUMN quota_bytes INTEGER CHECK (quota_bytes IS NULL OR q
 CREATE TABLE dav_usage (
   user_id TEXT PRIMARY KEY REFERENCES users(id),
   used_bytes INTEGER NOT NULL DEFAULT 0 CHECK (used_bytes>=0),
-  file_count INTEGER NOT NULL DEFAULT 0 CHECK (file_count>=0)
+  file_count INTEGER NOT NULL DEFAULT 0 CHECK (file_count>=0),
+  quota_start_bytes INTEGER CHECK (quota_start_bytes IS NULL OR quota_start_bytes>=0)
 );
 -- davora-statement
 INSERT INTO dav_usage(user_id,used_bytes,file_count)
@@ -15,16 +16,23 @@ CREATE TRIGGER usage_new_user AFTER INSERT ON users BEGIN
 END;
 -- davora-statement
 CREATE TRIGGER quota_file_insert BEFORE INSERT ON dav_resources WHEN NEW.kind='file' AND EXISTS (
-  SELECT 1 FROM users u JOIN dav_usage z ON z.user_id=u.id WHERE u.id=NEW.user_id AND u.quota_bytes IS NOT NULL AND NEW.size>0 AND z.used_bytes+NEW.size>u.quota_bytes
+  SELECT 1 FROM users u JOIN dav_usage z ON z.user_id=u.id WHERE u.id=NEW.user_id AND z.quota_start_bytes IS NULL AND u.quota_bytes IS NOT NULL AND NEW.size>0 AND z.used_bytes+NEW.size>u.quota_bytes
 ) BEGIN
   SELECT RAISE(ABORT,'DAVORA_QUOTA_EXCEEDED');
 END;
 -- davora-statement
 CREATE TRIGGER quota_file_update BEFORE UPDATE OF size,kind ON dav_resources WHEN EXISTS (
-  SELECT 1 FROM users u JOIN dav_usage z ON z.user_id=u.id WHERE u.id=NEW.user_id AND u.quota_bytes IS NOT NULL
+  SELECT 1 FROM users u JOIN dav_usage z ON z.user_id=u.id WHERE u.id=NEW.user_id AND z.quota_start_bytes IS NULL AND u.quota_bytes IS NOT NULL
     AND (CASE NEW.kind WHEN 'file' THEN NEW.size ELSE 0 END)>(CASE OLD.kind WHEN 'file' THEN OLD.size ELSE 0 END)
     AND z.used_bytes+(CASE NEW.kind WHEN 'file' THEN NEW.size ELSE 0 END)-(CASE OLD.kind WHEN 'file' THEN OLD.size ELSE 0 END)>u.quota_bytes
 ) BEGIN
+  SELECT RAISE(ABORT,'DAVORA_QUOTA_EXCEEDED');
+END;
+-- davora-statement
+-- All Store mutations snapshot usage and validate their net effect in the same
+-- D1 batch. COPY overwrite can remove larger destination files before inserting.
+CREATE TRIGGER quota_operation_finish BEFORE UPDATE OF quota_start_bytes ON dav_usage
+WHEN OLD.quota_start_bytes IS NOT NULL AND NEW.quota_start_bytes IS NULL AND NEW.used_bytes>OLD.quota_start_bytes AND EXISTS(SELECT 1 FROM users u WHERE u.id=NEW.user_id AND u.quota_bytes IS NOT NULL AND NEW.used_bytes>u.quota_bytes) BEGIN
   SELECT RAISE(ABORT,'DAVORA_QUOTA_EXCEEDED');
 END;
 -- davora-statement

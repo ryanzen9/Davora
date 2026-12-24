@@ -208,7 +208,13 @@ export class Store {
           ...this.guardValues,
           this.user,
         ),
+        this.statement(
+          "UPDATE dav_usage SET quota_start_bytes=used_bytes WHERE user_id=?",
+          this.user,
+        ),
         ...statements,
+        // Enforce the net logical increase after all resource mutations.
+        this.statement("UPDATE dav_usage SET quota_start_bytes=NULL WHERE user_id=?", this.user),
         ...(uploadKey
           ? [
               this.statement(

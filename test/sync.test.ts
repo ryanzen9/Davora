@@ -531,7 +531,9 @@ it("0003 upgrade backfills current resource metadata without fabricating past hi
     await store.initialize();
     const root = (await store.get("/"))!;
     const item = store.resource("/existing", root, "directory");
-    await store.commit(await store.revision(), [store.insert(item)]);
+    // Construct the pre-0003 data directly: current Store.commit requires the
+    // complete deployed migration set. This test deliberately uses 0002/0003.
+    await store.insert(item).run();
     await applyMigrations(env.DB, 3, 2);
     const events = await env.DB.prepare(
       "SELECT resource_id,path,action FROM dav_changes WHERE user_id='legacy' ORDER BY path",
@@ -540,7 +542,7 @@ it("0003 upgrade backfills current resource metadata without fabricating past hi
       { resource_id: root.id, path: "/", action: "create" },
       { resource_id: item.id, path: "/existing", action: "create" },
     ]);
-    await store.commit(await store.revision(), [store.remove("/existing")]);
+    await store.remove("/existing").run();
     const deleted = await env.DB.prepare(
       "SELECT action FROM dav_changes WHERE resource_id=? ORDER BY sequence",
     )
