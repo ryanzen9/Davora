@@ -19,7 +19,7 @@ function cookie(response: Response) {
   return value.split(";")[0];
 }
 
-it("initializes once concurrently; authenticates, changes password, revokes and expires web sessions", async () => {
+it("initializes once concurrently; authenticates, changes password, revokes and expires web sessions", async (t) => {
   const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
   try {
     await applyMigrations(env.DB);
@@ -186,14 +186,25 @@ it("initializes once concurrently; authenticates, changes password, revokes and 
       ).status,
       401,
     );
-    await env.DB.prepare("UPDATE auth_attempts SET attempts=21 WHERE window=?")
-      .bind(Math.floor(Date.now() / 60000))
-      .run();
-    assert.equal(
-      (await request("/auth/login", "POST", { username: user.username, password: secondPassword }))
-        .status,
-      429,
-    );
+    // Keep the minute-bucket check deterministic even at a wall-clock minute boundary.
+    const fixed = Date.now(),
+      clock = t.mock.method(Date, "now", () => fixed);
+    try {
+      await env.DB.prepare("UPDATE auth_attempts SET attempts=21 WHERE window=?")
+        .bind(Math.floor(fixed / 60000))
+        .run();
+      assert.equal(
+        (
+          await request("/auth/login", "POST", {
+            username: user.username,
+            password: secondPassword,
+          })
+        ).status,
+        429,
+      );
+    } finally {
+      clock.mock.restore();
+    }
   } finally {
     await dispose();
   }

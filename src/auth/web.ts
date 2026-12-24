@@ -3,6 +3,7 @@ import type { AppEnv } from "./middleware.ts";
 import { validUsername, secretHash } from "./credentials.ts";
 import { hashPassword, verifyPassword, validPassword } from "./passwords.ts";
 import { readObject } from "./admin.ts";
+import { systemAdmin, systemPersonal } from "../api/system.ts";
 import { resources } from "../api/resources.ts";
 import { grants, roots } from "./grants.ts";
 import { accounts } from "./accounts.ts";
@@ -102,19 +103,29 @@ web.post("/auth/login", async (c) => {
     .bind(body.username)
     .first<Account>();
   const matches = await verifyPassword(body.password, account?.passwordHash ?? null);
-  if (!account || account.disabledAt || !matches) return unauthorized(c);
+  if (!account || account.disabledAt || !matches) {
+    await db
+      .prepare(
+        "INSERT INTO audit_events(kind,subject_type,subject_id,subject_user_id) VALUES('auth.login_failed','user',?,?)",
+      )
+      .bind(account?.id ?? null, account?.id ?? null)
+      .run();
+    return unauthorized(c);
+  }
   const token = sessionToken();
-  const result = await db
-    .prepare(
-      "INSERT INTO web_sessions(token_hash,user_id,auth_version,expires_at) SELECT ?,id,auth_version,? FROM users WHERE id=? AND disabled_at IS NULL AND auth_version=?",
-    )
-    .bind(
-      await secretHash(token),
-      Date.now() + SESSION_SECONDS * 1000,
-      account.id,
-      account.authVersion,
-    )
-    .run();
+  const tokenHash = await secretHash(token);
+  const [result] = await db.batch([
+    db
+      .prepare(
+        "INSERT INTO web_sessions(token_hash,user_id,auth_version,expires_at) SELECT ?,id,auth_version,? FROM users WHERE id=? AND disabled_at IS NULL AND auth_version=?",
+      )
+      .bind(tokenHash, Date.now() + SESSION_SECONDS * 1000, account.id, account.authVersion),
+    db
+      .prepare(
+        "INSERT INTO audit_events(kind,actor_id,subject_type,subject_id,subject_user_id) SELECT 'auth.login',user_id,'user',user_id,user_id FROM web_sessions WHERE token_hash=?",
+      )
+      .bind(tokenHash),
+  ]);
   if (!result.meta.changes) return unauthorized(c);
   sessionCookie(c, token);
   return c.json({ user: publicAccount(account) });
@@ -123,9 +134,13 @@ web.get("/auth/me", requireWebSession, (c) =>
   c.json({ user: publicAccount(c.get("webPrincipal")) }),
 );
 web.post("/auth/logout", requireWebSession, async (c) => {
-  await c.env.DB.prepare("DELETE FROM web_sessions WHERE token_hash=?")
-    .bind(c.get("webPrincipal").sessionHash)
-    .run();
+  const actor = c.get("webPrincipal");
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "INSERT INTO audit_events(kind,actor_id,subject_type,subject_id,subject_user_id) SELECT 'auth.logout',user_id,'user',user_id,user_id FROM web_sessions WHERE token_hash=?",
+    ).bind(actor.sessionHash),
+    c.env.DB.prepare("DELETE FROM web_sessions WHERE token_hash=?").bind(actor.sessionHash),
+  ]);
   sessionCookie(c, "", 0);
   return c.body(null, 204);
 });
@@ -161,3 +176,6 @@ web.route("/admin", grants);
 web.route("/", roots);
 
 web.route("/", resources);
+
+web.route("/admin", systemAdmin);
+web.route("/", systemPersonal);

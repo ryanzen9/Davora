@@ -208,7 +208,13 @@ export class Store {
           ...this.guardValues,
           this.user,
         ),
+        this.statement(
+          "UPDATE dav_usage SET quota_start_bytes=used_bytes WHERE user_id=?",
+          this.user,
+        ),
         ...statements,
+        // Enforce the net logical increase after all resource mutations.
+        this.statement("UPDATE dav_usage SET quota_start_bytes=NULL WHERE user_id=?", this.user),
         ...(uploadKey
           ? [
               this.statement(
@@ -225,7 +231,7 @@ export class Store {
           now(),
         ),
       ]);
-    } catch {
+    } catch (commitError) {
       // The remote commit may have succeeded despite a lost response; never delete an uploaded
       // object on this ambiguous path. A receipt is inserted in the same transaction.
       try {
@@ -240,6 +246,8 @@ export class Store {
         // Check receipt and revision in a single read. Reading them separately
         // could misclassify a commit finishing between the two queries as a conflict.
         if (outcome && outcome.revision !== revision) throw new ConcurrentChangeError();
+        if (outcome && String(commitError).includes("DAVORA_QUOTA_EXCEEDED"))
+          throw new DavError(507, "Storage quota exceeded");
       } catch (error) {
         if (error instanceof DavError) throw error;
       }
