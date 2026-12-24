@@ -1,0 +1,13 @@
+import type { components } from "./schema";
+export type Resource = components["schemas"]["Resource"];
+export type ResourceList = components["schemas"]["ResourceList"];
+export type ResourceRoot = components["schemas"]["ResourceRoot"];
+export type SessionUser = components["schemas"]["SessionUser"];
+export type User = components["schemas"]["User"];
+export type Usage = components["schemas"]["Usage"];
+export type SystemStatus = components["schemas"]["SystemStatus"];
+export type Credential = components["schemas"]["CredentialListItem"];
+export type Grant = components["schemas"]["GrantListItem"];
+export type AuditEvent = components["schemas"]["AuditEvent"];
+export type Category = "images" | "videos" | "documents" | "other";
+export type Sort = "name" | "size" | "modifiedAt";
