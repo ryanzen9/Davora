@@ -1,4 +1,5 @@
 import type { Context, Next } from "hono";
+import type { WebPrincipal } from "./session.ts";
 import {
   authenticateAdministrator,
   authenticateBasic,
@@ -10,7 +11,12 @@ import { davPath, destinationPath, withinScope } from "./paths.ts";
 
 export type AppEnv = {
   Bindings: Bindings;
-  Variables: { principal: Principal; resourcePath: string; administrator: Administrator };
+  Variables: {
+    principal: Principal;
+    resourcePath: string;
+    administrator: Administrator;
+    webPrincipal: WebPrincipal;
+  };
 };
 type AppContext = Context<AppEnv>;
 
