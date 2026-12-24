@@ -4,7 +4,7 @@ import { mintSecret, secretHash } from "./credentials.ts";
 import { normalizePath } from "./paths.ts";
 import { readObject } from "./admin.ts";
 import { requireWebSession, requireWebAdmin } from "./session.ts";
-import { sessionCondition } from "./accounts.ts";
+import { sessionCondition, pageLimit } from "./accounts.ts";
 
 type Credential = {
   id: string;
@@ -20,15 +20,20 @@ const COLUMNS =
 async function list(c: Context<AppEnv>, userId: string) {
   const user = await c.env.DB.prepare("SELECT id FROM users WHERE id=?").bind(userId).first();
   if (!user) return c.json({ error: "User not found" }, 404);
+  const limit = pageLimit(c.req.query("limit")),
+    cursor = c.req.query("cursor") ?? "";
+  if (!limit || cursor.length > 128) return c.json({ error: "Invalid pagination" }, 400);
   const { results } = await c.env.DB.prepare(
     "SELECT " +
       COLUMNS +
-      " FROM credentials WHERE user_id=? AND permission IN ('read','write') ORDER BY created_at,id LIMIT 501",
+      " FROM credentials WHERE user_id=? AND permission IN ('read','write') AND id>? ORDER BY id LIMIT ?",
   )
-    .bind(userId)
+    .bind(userId, cursor, limit + 1)
     .all<Credential>();
-  if (results.length > 500) return c.json({ error: "Credential list limit exceeded" }, 507);
-  return c.json({ credentials: results });
+  return c.json({
+    credentials: results.slice(0, limit),
+    nextCursor: results.length > limit ? results[limit - 1].id : null,
+  });
 }
 async function create(c: Context<AppEnv>, userId: string, admin: boolean) {
   const body = await readObject(c);
