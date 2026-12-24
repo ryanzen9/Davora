@@ -1,6 +1,6 @@
 # Davora
 
-基于 Hono 和 Cloudflare Workers 的 WebDAV 服务。当前版本在 [RYA-2](https://linear.app/ryanzeng/issue/RYA-2/initialize-davora-project) 工程初始化的基础上加入 [RYA-3](https://linear.app/ryanzeng/issue/RYA-3/implement-authentication-and-access-authorization) 身份认证与访问授权。RYA-4 开发分支实现核心 WebDAV 文件与目录操作，Finder 读写验收仍待完成。Web 管理界面和增量同步尚未实现。
+基于 Hono 和 Cloudflare Workers 的 WebDAV 服务。当前版本在 [RYA-2](https://linear.app/ryanzeng/issue/RYA-2/initialize-davora-project) 工程初始化的基础上加入 [RYA-3](https://linear.app/ryanzeng/issue/RYA-3/implement-authentication-and-access-authorization) 身份认证与访问授权。RYA-4 已实现核心 WebDAV 文件与目录操作，RYA-5 完善在线多端一致性与变更历史。Finder 真实读写验收由 RYA-6 跟踪；Web 管理界面、RFC 6578 及离线同步尚未实现。
 
 ## 本地开发
 
@@ -65,10 +65,36 @@ Davora 的 WebDAV 入口为 /dav/，管理接口位于 /api/admin。认证后的
 
 - 支持 OPTIONS、PROPFIND（Depth 0/1，标准 live properties）、PROPPATCH（displayname 与纯文本自定义属性，原子更新）、GET、HEAD、PUT、MKCOL、DELETE、COPY、MOVE、基础独占写 LOCK/UNLOCK 与锁刷新。支持 Unicode NFC、空格、Range 单区间以及 HTTP ETag、If-Match、If-None-Match 条件。
 - 每个用户有独立资源空间。D1 是目录、稳定资源 ID 和版本的唯一权威；R2 对象使用不可变随机 key。COPY 复用不可变对象，后续 PUT 写新 key，MOVE 不改内容 key。
-- PUT 先暂存 R2，再使用 D1 原子批处理检查空间 revision 并发布元数据。并发变更返回 409，已过期的 HTTP 条件返回 412。D1 响应丢失时先查同事务回执，不会删除可能已成功发布的内容。失败的上传及已删除资源的内容在 D1 确认无引用后延期回收。
+- PUT 先暂存 R2，再使用 D1 原子批处理检查空间 revision 并发布元数据。已过期的 HTTP 条件（包括并发竞争后重新校验）返回 412；仅其他资源并发变更且请求条件仍成立时返回 409 以提示刷新重试。D1 响应丢失时先查同事务回执，不会删除可能已成功发布的内容。失败的上传及已删除资源的内容在 D1 确认无引用后延期回收。
 - 默认 cron 每天 03:00 UTC 检查最多 100 个候选对象；首次确认无引用后至少等待 24 小时再退休并删除，只处理 Davora 自己记录过的 key。退休标记阻止迟到上传被发布；R2 删除失败会在下次重试。生产部署前应先迁移 D1 并核验此定时任务所使用的存储绑定。
 - 当前限制：16 MiB 单文件上传（已知长度流式；未知长度有界缓冲）；单层最多 500 条 PROPFIND；每次最多 80 个递归成员；XML 64 KiB、256 节点、16 层；路径最多 2048 字符。拒绝无限深 PROPFIND、部分 PUT、结构化 dead properties，以及尚未支持的锁扩展。锁最长 3600 秒。未宣称完整 RFC 4918 Class 1/2 合规，OPTIONS 暂不公布 Class 2。
 - 自动化使用本地 D1/R2 绑定，覆盖文件 CRUD、跨用户隔离、只读权限、复制/移动、属性、锁、条件请求、失败恢复和垃圾回收。真实回环 HTTPS curl 验证已通过（测试专用自签名证书，仅对回环 curl 禁用校验证书）；实际 macOS 原生挂载未成功，本地证书未受信且 mount_webdav 返回 22，未修改系统证书信任。Finder 读写不可视为通过。需在受信 HTTPS 测试端点进一步验证 Finder 的挂载、浏览、上传、原地编辑/保存/重开、重命名、删除以及锁协议兼容。
-- 多端变更一致性、精确并发冲突语义及变更记录由 RYA-5 完善；离线同步、RFC 6578 增量同步不在本阶段。
+- 多端在线一致性和变更历史参见下节；离线同步、RFC 6578 增量同步不在本阶段。
 
 参考：[RFC 4918](https://www.rfc-editor.org/rfc/rfc4918.html)、[Cloudflare D1 batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)、[D1 重试](https://developers.cloudflare.com/d1/best-practices/retry-queries/)、[R2 Workers API](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)。
+
+## 在线多端同步与数据一致性（RYA-5）
+
+应用新增的 `0003_changes.sql` migration 后，同一用户的多个独立客户端共享一个远端文件空间。普通 WebDAV 客户端（Finder、rclone 等）可以通过刷新 PROPFIND 和 GET 看到已提交的新增、更新、重命名、移动、删除。服务端不实现客户端后台轮询、文件监听或离线双向同步。
+
+- HTTP ETag 是资源的不透明版本。PUT / PROPPATCH / 移动等会更新版本，资源 ID 在 MOVE/重命名时保持稳定。若两设备使用同一个旧 ETag 并发 PUT，使用 `If-Match: "<etag>"` 只有一个能够提交，另一个收到 412（precondition failed）；`If-None-Match: *` 用于仅在目标不存在时新建。条件仍成立但其他资源同时变更时保守返回 409，重新读取后再重试。未携带条件的普通 PUT 不能保证发现客户端离线编辑冲突，请对需要避免覆盖的客户端使用 ETag 条件或适用的锁。
+- D1 批处理 CAS 原子发布 R2 内容指针、资源元数据、事务回执与变更记录。失败或抢占的写入不暴露未完成内容，不产生变更记录。D1 超时后在同一查询核对回执和 revision；结果不明确时返回 503，先刷新资源再重试。R2 回收采用延期确认、退休标记和回收代数，迟到上传不能发布且会进入下一轮清理。
+- PROPFIND Depth 1 在单条 SQL 中读取目录与直接子项，避免并发 MOVE 后以过期父目录 ID 读取到其他路径。
+
+### Davora 变更历史 API（自有扩展）
+
+为未来的客户端同步、问题排查提供只读 JSON 变更流；标准 WebDAV 客户端无需调用它。通过同一 HTTPS Basic 凭据访问，支持已授权的只读/读写 app password。根管理员和管理凭据不具备文件访问权限。
+
+```http
+GET /api/sync/changes?path=%2Fdocs&limit=100
+Authorization: Basic <username:app-password (base64)>
+```
+
+返回 `changes`（按提交顺序）、`nextCursor`（不透明随机游标或 null）和 `hasMore`。每条事件包含 `resourceId`、`path`、`kind`、`action`、`deleted`、`etag`、`modifiedAt`、`changedAt`。action 为 create、update、delete、move-from、move-to；move-from 和 delete 为旧路径删除标记，move-to 为新路径创建/更新，二者持有同一稳定资源 ID。若 MOVE 跨越授权目录，当前凭据只获得处于授权范围内的事件，不会获知未授权目的/来源路径。COPY 为新 ID。
+
+- `path` 是规范化的用户空间路径（不是 /dav 前缀），默认使用当前凭据的授权目录；`limit` 默认 100，范围 1–200。
+- 首次省略 cursor，从 migration 基线和后续历史读取；升级时为当时已存在的资源生成基线 create 记录，不重建之前的历史。后续使用 `?path=%2Fdocs&cursor=<nextCursor>`，保持相同凭据与 path；逐页读取到 hasMore=false，再用最后的 cursor 查询新变化。空页返回原 cursor（首次无事件则为 null）；重复已读取页面不会导致服务端写入。
+- 通知事件不是实时文件内容快照，单次事务可能跨历史页；客户端应读完连续页并按需刷新相应资源，不能从旧事件推导已被覆盖的字节内容。不支持/不识别的游标统一 410，越权路径 403；重新从可见资源建立基线。游标不暴露全局序列号或其他空间的活动。当前历史不自动过期，生产前应规划变更日志保留/配额策略。
+- 这不是 RFC 6578 `REPORT sync-collection` 或标准 sync-token。标准增量同步、游标过期保留策略和自动离线冲突合并留待后续迭代。Finder 原生读写仍需 [RYA-6](https://linear.app/ryanzeng/issue/RYA-6) 验收。
+
+参考：[RFC 9110 HTTP 条件请求](https://www.rfc-editor.org/rfc/rfc9110.html#name-preconditions)、[RFC 6578 WebDAV Collection Synchronization](https://www.rfc-editor.org/rfc/rfc6578.html)、[Cloudflare D1 重试与写入超时](https://developers.cloudflare.com/d1/best-practices/retry-queries/)。

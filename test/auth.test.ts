@@ -1,10 +1,9 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { URL as NodeURL } from "node:url";
 import { getPlatformProxy } from "wrangler";
 import app from "../src/index.ts";
 import { davPath, normalizePath, withinScope } from "../src/auth/paths.ts";
+import { applyMigrations } from "./migrations.ts";
 import type { Bindings } from "../src/auth/credentials.ts";
 
 const rootToken = "local-test-administrator-token-123456789";
@@ -59,28 +58,7 @@ it("enforces authentication, isolated credentials, write and management scopes, 
     permission: string;
   };
   try {
-    const migration = readFileSync(
-      new NodeURL("../migrations/0001_auth.sql", import.meta.url),
-      "utf8",
-    );
-    await env.DB.batch(
-      migration
-        .split(";")
-        .map((statement) => statement.trim())
-        .filter(Boolean)
-        .map((statement) => env.DB.prepare(statement)),
-    );
-    const resources = readFileSync(
-      new NodeURL("../migrations/0002_resources.sql", import.meta.url),
-      "utf8",
-    );
-    await env.DB.batch(
-      resources
-        .split(";")
-        .map((statement) => statement.trim())
-        .filter(Boolean)
-        .map((statement) => env.DB.prepare(statement)),
-    );
+    await applyMigrations(env.DB);
     let alice: User, bob: User, reader: Credential, writer: Credential, manager: Credential;
     await t.test("rejects anonymous and insecure requests; provisions isolated users", async () => {
       const anonymous = await request("/dav/");
