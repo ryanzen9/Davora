@@ -3,6 +3,8 @@ import type { AppEnv } from "./middleware.ts";
 import { validUsername, secretHash } from "./credentials.ts";
 import { hashPassword, verifyPassword, validPassword } from "./passwords.ts";
 import { readObject } from "./admin.ts";
+import { accounts } from "./accounts.ts";
+import { personalCredentials, adminCredentials } from "./web-credentials.ts";
 import {
   type Role,
   sessionToken,
@@ -148,3 +150,7 @@ web.patch("/auth/password", requireWebSession, async (c) => {
   sessionCookie(c, "", 0);
   return c.body(null, 204);
 });
+
+web.route("/admin", accounts);
+web.route("/admin", adminCredentials);
+web.route("/", personalCredentials);
