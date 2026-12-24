@@ -1,0 +1,331 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import https from "node:https";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+// Real local Worker (not app.request), isolated D1/R2 and synthetic credentials.
+// TLS validation is disabled only for this loopback self-signed test request.
+const state = await mkdtemp(join(tmpdir(), "davora-management-https-"));
+const cli = resolve("node_modules/wrangler/bin/wrangler.js");
+const config = { ...process.env, CI: "true", WRANGLER_HIDE_BANNER: "true" };
+let child,
+  logs = "";
+const server = createServer();
+await new Promise((res, rej) => server.listen(0, "127.0.0.1", res).once("error", rej));
+const port = server.address().port;
+await new Promise((res, rej) => server.close((e) => (e ? rej(e) : res())));
+const origin = `https://127.0.0.1:${port}`;
+const api = "/api/v1",
+  password = "local-test-password-2026";
+function call(method, path, { data, session, basic, headers = {} } = {}) {
+  const json = data !== undefined && typeof data !== "string" && !Buffer.isBuffer(data);
+  const body = data === undefined ? undefined : Buffer.from(json ? JSON.stringify(data) : data);
+  return new Promise((res, rej) => {
+    const req = https.request(
+      origin + path,
+      {
+        method,
+        rejectUnauthorized: false,
+        headers: {
+          Origin: origin,
+          ...(body
+            ? {
+                "Content-Type": json ? "application/json" : "application/octet-stream",
+                "Content-Length": body.length,
+              }
+            : {}),
+          ...(session ? { Cookie: session } : {}),
+          ...(basic ? { Authorization: "Basic " + Buffer.from(basic).toString("base64") } : {}),
+          ...headers,
+        },
+      },
+      (r) => {
+        const chunks = [];
+        r.on("data", (b) => chunks.push(b));
+        r.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          let payload = text;
+          if ((r.headers["content-type"] ?? "").includes("application/json") && text)
+            payload = JSON.parse(text);
+          res({ status: r.statusCode, headers: r.headers, body: payload });
+        });
+        r.on("error", rej);
+      },
+    );
+    req.setTimeout(15000, () => req.destroy(Error("Loopback request timed out")));
+    req.on("error", rej);
+    req.end(body);
+  });
+}
+function checked(response, status, label) {
+  assert.equal(response.status, status, label);
+  return response;
+}
+const cookie = (r) => r.headers["set-cookie"][0].split(";")[0];
+try {
+  const migrate = spawnSync(
+    process.execPath,
+    [cli, "d1", "migrations", "apply", "DB", "--local", "--persist-to", state],
+    { env: config, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 60000 },
+  );
+  assert.equal(migrate.status, 0, "Local migrations failed: " + (migrate.stderr ?? ""));
+  child = spawn(
+    process.execPath,
+    [
+      cli,
+      "dev",
+      "--local",
+      "--ip",
+      "127.0.0.1",
+      "--port",
+      String(port),
+      "--local-protocol",
+      "https",
+      "--persist-to",
+      state,
+    ],
+    { env: config, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] },
+  );
+  for (const pipe of [child.stdout, child.stderr])
+    pipe.on("data", (x) => {
+      logs = (logs + String(x)).slice(-12000);
+    });
+  let ready = false;
+  for (let i = 0; i < 60; i++) {
+    try {
+      if ((await call("GET", "/ping")).status === 200) {
+        ready = true;
+        break;
+      }
+    } catch {}
+    if (child.exitCode !== null) break;
+    await sleep(500);
+  }
+  assert.ok(ready, "Local HTTPS worker did not start");
+  assert.equal(
+    checked(await call("GET", api + "/setup/status"), 200, "setup status").body.initialized,
+    false,
+  );
+  const admin = cookie(
+    checked(
+      await call("POST", api + "/setup", { data: { username: "admin", password } }),
+      201,
+      "setup",
+    ),
+  );
+  checked(
+    await call("POST", api + "/setup", { data: { username: "duplicate", password } }),
+    409,
+    "second setup",
+  );
+  const user = checked(
+    await call("POST", api + "/admin/users", {
+      session: admin,
+      data: { username: "owner", password },
+    }),
+    201,
+    "create ordinary user",
+  ).body.user;
+  const guest = checked(
+    await call("POST", api + "/admin/users", {
+      session: admin,
+      data: { username: "guest", password },
+    }),
+    201,
+    "create guest",
+  ).body.user;
+  const own = cookie(
+    checked(
+      await call("POST", api + "/auth/login", { data: { username: "owner", password } }),
+      200,
+      "owner login",
+    ),
+  );
+  const visitor = cookie(
+    checked(
+      await call("POST", api + "/auth/login", { data: { username: "guest", password } }),
+      200,
+      "guest login",
+    ),
+  );
+  checked(await call("GET", api + "/admin/users", { session: own }), 403, "role denial");
+  const root = checked(
+    await call("GET", api + "/resources", { session: own }),
+    200,
+    "authorized roots",
+  ).body.items[0];
+  assert.equal(
+    checked(await call("GET", api + "/resources", { session: admin }), 200, "admin global roots")
+      .body.items.length,
+    3,
+  );
+  checked(
+    await call("POST", api + "/resources", {
+      session: own,
+      data: { parentId: root.id, name: "Docs" },
+    }),
+    201,
+    "mkdir",
+  );
+  const dir = checked(
+    await call("GET", api + "/resources?parentId=" + root.id, { session: own }),
+    200,
+    "list directory",
+  ).body.items[0];
+  checked(
+    await call("POST", api + "/resources/upload?parentId=" + dir.id + "&name=test.txt", {
+      session: own,
+      data: "original",
+    }),
+    201,
+    "REST upload",
+  );
+  const file = checked(
+    await call("GET", api + "/resources?parentId=" + dir.id, { session: own }),
+    200,
+    "list file",
+  ).body.items[0];
+  checked(
+    await call("PUT", api + "/resources/" + file.id + "/content", {
+      session: own,
+      data: "bad",
+      headers: { "If-Match": '"stale"' },
+    }),
+    412,
+    "stale ETag",
+  );
+  checked(
+    await call("PUT", api + "/resources/" + file.id + "/content", {
+      session: own,
+      data: "bad",
+      headers: { "If-Match": file.etag, "Content-Range": "bytes 0-2/8" },
+    }),
+    400,
+    "partial upload rejected",
+  );
+  const credential = checked(
+    await call("POST", api + "/credentials", {
+      session: own,
+      data: { label: "test-client", scope: "/", permission: "write" },
+    }),
+    201,
+    "mint DAV credential",
+  ).body.credential;
+  const basic = "owner:" + credential.secret;
+  assert.equal(
+    checked(await call("GET", "/dav/Docs/test.txt", { basic }), 200, "DAV sees REST upload").body,
+    "original",
+  );
+  checked(await call("PUT", "/dav/Docs/from-dav.txt", { basic, data: "DAV" }), 201, "DAV upload");
+  assert.ok(
+    checked(
+      await call("GET", api + "/resources?parentId=" + dir.id, { session: own }),
+      200,
+      "REST sees DAV upload",
+    ).body.items.some((f) => f.name === "from-dav.txt"),
+  );
+  const grant = checked(
+    await call("POST", api + "/admin/users/" + guest.id + "/grants", {
+      session: admin,
+      data: { resourceId: dir.id, permission: "read" },
+    }),
+    201,
+    "grant",
+  ).body.grant;
+  checked(
+    await call("GET", api + "/resources/" + file.id + "/content", { session: visitor }),
+    200,
+    "granted read",
+  );
+  checked(
+    await call("POST", api + "/resources", {
+      session: visitor,
+      data: { parentId: dir.id, name: "forbidden" },
+    }),
+    403,
+    "read-only grant",
+  );
+  checked(
+    await call("DELETE", api + "/admin/users/" + guest.id + "/grants/" + grant.id, {
+      session: admin,
+    }),
+    204,
+    "revoke grant",
+  );
+  checked(
+    await call("GET", api + "/resources/" + file.id, { session: visitor }),
+    404,
+    "revoked view",
+  );
+  checked(
+    await call("PATCH", api + "/admin/users/" + user.id + "/quota", {
+      session: admin,
+      data: { quotaBytes: 11 },
+    }),
+    200,
+    "set quota",
+  );
+  checked(await call("PUT", "/dav/Docs/too-big.txt", { basic, data: "x" }), 507, "DAV quota");
+  checked(
+    await call("POST", api + "/resources/upload?parentId=" + dir.id + "&name=too-big.txt", {
+      session: own,
+      data: "x",
+    }),
+    507,
+    "REST quota",
+  );
+  assert.equal(
+    checked(await call("GET", api + "/usage", { session: own }), 200, "logical usage").body.usage
+      .usedBytes,
+    11,
+  );
+  assert.equal(
+    checked(
+      await call("GET", api + "/admin/system/status", { session: admin }),
+      200,
+      "system health",
+    ).body.status,
+    "ok",
+  );
+  assert.ok(
+    checked(
+      await call("GET", api + "/admin/audit", { session: admin }),
+      200,
+      "audit",
+    ).body.events.some((e) => e.kind === "grant.revoked"),
+  );
+  checked(
+    await call("DELETE", api + "/credentials/" + credential.id, { session: own }),
+    204,
+    "revoke credential",
+  );
+  checked(await call("GET", "/dav/Docs/test.txt", { basic }), 401, "revoked DAV credential");
+  checked(await call("POST", api + "/auth/logout", { session: own }), 204, "logout");
+  checked(await call("GET", api + "/auth/me", { session: own }), 401, "revoked web session");
+  console.log(
+    "PASS: six migrations; real HTTPS setup, roles, REST/DAV CRUD, grants, ETags, partial-write protection, quota, audit and revocation.",
+  );
+} catch (error) {
+  console.error("Local HTTPS verification failed", error.message);
+  console.error(logs);
+  process.exitCode = 1;
+} finally {
+  if (child && child.exitCode === null) {
+    try {
+      if (process.platform === "win32") child.kill();
+      else process.kill(-child.pid, "SIGTERM");
+    } catch {}
+    await Promise.race([new Promise((res) => child.once("exit", res)), sleep(5000)]);
+    if (child.exitCode === null) {
+      try {
+        if (process.platform === "win32") child.kill("SIGKILL");
+        else process.kill(-child.pid, "SIGKILL");
+      } catch {}
+    }
+  }
+  await rm(state, { recursive: true, force: true });
+}

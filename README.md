@@ -188,3 +188,26 @@ REST 不另建文件存储层，直接调用相同 WebDAV 核心 handler，复�
 | GET   | `/admin/audit?limit=50&cursor=...` | 管理员分页查看安全/管理事件，按最新事件倒序                                              |
 
 基础审计仅保存事件类型、主体 ID、受影响用户 ID、可识别的操作者 ID、创建时间；初始化、成功登录和退出含操作者，数据库 trigger 记录的管理变更不推测操作者，故 `actorId` 可为 null。不记录密码、设备密钥、会话令牌、原始 IP、文件内容或 R2 key。升级只记录迁移后的事件，不伪造过去历史。高级审计留存策略、告警和备份恢复仍为后续功能。
+
+## 管理后台 API 契约与验收（RYA-12）
+
+完整的 **37 个管理端 REST 操作**（含 Setup、Auth、Users、Credentials、Grants、Resources、System）见 [OpenAPI 3.1 JSON](docs/openapi.json)。可导入 API 客户端或供后续统一 Web 前端生成接口类型；`x-required-role` 标示所需角色，服务端始终独立验证权限。OpenAPI 路由覆盖测试对照实际 Hono 注册路由，检查操作 ID、认证、Origin、路径参数、响应和 schema 引用；内部错误转换为不含存储细节的 JSON 503。
+
+首次部署/升级先应用 `0001_auth.sql` 至 `0006_system.sql` 六个迁移。在公开访问之前完成初始化，后续管理端通过同源 HTTPS 会话 Cookie 操作。典型联调顺序（下列 JSON 为示意，请使用实际强密码与返回的 ID；不要提交会话或密码）：
+
+1. `GET /api/v1/setup/status` → `POST /api/v1/setup`，保存 HttpOnly 会话；若已初始化，使用 `POST /api/v1/auth/login`。
+2. `POST /api/v1/admin/users`，JSON `{ "username": "alice", "password": "<your strong password>" }`；普通用户用同一登录接口获取自己的会话。
+3. `GET /api/v1/resources` 获取根 ID，`POST /api/v1/resources` 创建目录，使用 `GET /api/v1/resources?parentId=...` 浏览下级，`POST /api/v1/resources/upload?parentId=...&name=...` 上传原始字节。
+4. 如需授权他人，管理员 `POST /api/v1/admin/users/:id/grants`，使用目标目录稳定 ID 和 read/write 权限。用户在 `/api/v1/credentials` 签发设备密码，然后 `/api/v1/connection-info?credentialId=...` 获得挂载 URL，使用账户用户名与设备密码连接 WebDAV。设备密码仅创建时返回一次。
+5. 在网页修改、DAV 客户端读回；反向修改后刷新资源列表。通过 ETag 防覆盖，并在不需要时撤销设备凭据。
+
+命令行联调修改请求必须显式发送同源 `Origin` 头；浏览器正常同源使用 Cookie。独立、可重复的真实本地 HTTPS Worker 全链路测试：
+
+```sh
+bun run check
+bun run test:https
+```
+
+第二个命令在临时目录应用所有迁移、启动仅监听 127.0.0.1 的 HTTPS Wrangler，使用测试自签证书和合成用户/文件验证初始化、角色、目录授权、REST/DAV 双向写读、并发条件、配额、审计与撤销，退出时停止 Worker 并删除临时存储；不改系统证书信任、不接触云端账户或真实数据。升级测试使用代表性的旧 D1/R2 记录，核验资源 ID、ETag、文件内容、既有 DAV 凭据和用量迁移。
+
+本阶段只提供后台 API，不包含 Web 页面实现或生产部署。实际 Finder 挂载读写仍由 RYA-6 验证；当前 16 MiB 上传、80 递归成员限制和同空间移动/复制限制保留，跨账号授权自有变更历史还未开放。回收站、历史版本、搜索、2FA、公开注册、备份及高级告警属于后续阶段。
