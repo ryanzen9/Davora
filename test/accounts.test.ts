@@ -123,6 +123,31 @@ it("admin user management and personal device credential access", async () => {
       201,
     );
     assert.match(credential.secret, /^dv_[a-f0-9]{64}$/);
+    const old = await req(
+      "/credentials",
+      "POST",
+      { scope: "/", label: "Old", permission: "read" },
+      aliceCookie,
+    );
+    assert.equal(old.status, 201);
+    const oldId = ((await old.json()) as { credential: { id: string } }).credential.id;
+    assert.equal(
+      (await req("/credentials/" + oldId, "DELETE", undefined, aliceCookie)).status,
+      204,
+    );
+    const p = await json<{ credentials: { id: string }[]; nextCursor: string }>(
+      await req("/credentials?limit=1", "GET", undefined, aliceCookie),
+      200,
+    );
+    assert.equal(p.credentials.length, 1);
+    assert.ok(p.nextCursor);
+    const p2 = await json<{ credentials: { id: string }[]; nextCursor: string | null }>(
+      await req("/credentials?limit=1&cursor=" + p.nextCursor, "GET", undefined, aliceCookie),
+      200,
+    );
+    assert.equal(p2.credentials.length, 1);
+    assert.notEqual(p2.credentials[0].id, p.credentials[0].id);
+    assert.equal(p2.nextCursor, null);
     const listing = await req("/credentials", "GET", undefined, aliceCookie);
     assert.equal(listing.status, 200);
     assert.equal((await listing.text()).includes(credential.secret), false);
