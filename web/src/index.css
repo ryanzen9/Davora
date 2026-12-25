@@ -42,8 +42,8 @@
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-xl: var(--radius-card);
+  --radius-2xl: var(--radius-workspace);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
 }
@@ -72,7 +72,6 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -151,7 +150,10 @@
   --sidebar: #ffffff;
   --sidebar-accent: #efefef;
   --sidebar-border: #e5e5e5;
-  --radius: 0.625rem;
+  --radius-control: 0.5rem;
+  --radius-card: 0.75rem;
+  --radius-workspace: 1rem;
+  --radius: var(--radius-control);
 }
 .dark {
   --background: #101010;
@@ -196,12 +198,51 @@
 }
 @layer components {
   .workspace-panel {
-    border-radius: 1rem;
     box-shadow: 0 2px 8px -6px rgb(0 0 0 / 0.16);
   }
   .category-tile {
     transition:
       box-shadow 150ms,
       background-color 150ms;
+  }
+}
+
+@container workspace (width < 52rem) {
+  .audit-table thead {
+    @apply sr-only;
+  }
+  .audit-table tbody tr {
+    @apply grid h-auto gap-2 px-4 py-3;
+  }
+  .audit-table td[data-label] {
+    @apply grid grid-cols-[5.5rem_minmax(0,1fr)] items-start whitespace-normal p-0;
+  }
+  .audit-table td[data-label]::before {
+    content: attr(data-label);
+    @apply text-xs text-muted-foreground;
+  }
+  .audit-table td[data-label] > p {
+    grid-column: 2;
+  }
+}
+
+@media (any-pointer: coarse), (width < 48rem) {
+  :is(
+    button,
+    [data-slot="sidebar-menu-button"],
+    [data-slot="breadcrumb-link"],
+    [role="menuitem"],
+    [role="option"],
+    [data-slot="input"]
+  ) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  [data-slot="breadcrumb-link"] {
+    display: inline-flex;
+    align-items: center;
+  }
+  [data-slot="tabs-list"] {
+    min-height: 50px;
   }
 }
