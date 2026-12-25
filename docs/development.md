@@ -35,3 +35,14 @@ bun run deploy --dry-run
 - `bun run test:https` 使用临时 D1/R2 和合成数据，验证初始化、登录、权限、上传、下载和 DAV 互通。`bun run build` 只构建，产物在 `.cloudflare/output/v1`。预演不修改云端账户。
 - 管理接口变更时更新 [OpenAPI](openapi.json)，在 web 目录运行 `bun run generate:api`，提交生成结果。不要手改 schema.d.ts。前端检查包含契约漂移检测、类型、测试和构建。
 - 使用 Conventional Commits，例如 `fix(dav): retain file identity on move`。严禁提交本地证书、令牌、账号或用户文件。远端流程见[部署指南](deployment.md)。
+
+## 发布
+
+确认根目录 `package.json` 中的 `version` 与待发布版本一致且已合入 `main` 后，对 `main` 推送语义化版本标签：
+
+```sh
+git tag -a v0.1.0 -m "Release v0.1.0"
+git push origin v0.1.0
+```
+
+GitHub Actions（`.github/workflows/release.yml`）会自动校验标签与版本、运行全部检查，通过 `git-cliff` 发布 GitHub Release 并回写更新后的 `CHANGELOG.md` 到 `main`。打标签不会触发 Cloudflare 生产部署；线上部署仍通过 `ci.yml` 手动触发或本地 `bun run deploy` 独立执行。
