@@ -1,6 +1,7 @@
 {
   "ignorePatterns": [
     "bun.lock",
+    "CHANGELOG.md",
     ".cloudflare/**",
     "dist/**",
     "web/bun.lock",

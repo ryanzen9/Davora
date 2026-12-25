@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/ryanzen9/Davora/actions/workflows/ci.yml"><img src="https://github.com/ryanzen9/Davora/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  <a href="https://github.com/ryanzen9/Davora/releases"><img src="https://img.shields.io/github/v/release/ryanzen9/Davora?color=242424" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-242424" alt="MIT License" /></a>
 </p>
 
@@ -19,7 +20,7 @@
   <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" /></a>
 </p>
 
-**部署前**请先启用 R2、限制首次访问，并按[部署指南](docs/deployment.md)修改构建和部署命令。也可以通过 CLI 运行 `bun run deploy --dry-run` 本地预演。0.1.0 正在准备中，尚未正式发布。
+**部署前**请先启用 R2、限制首次访问，并按[部署指南](docs/deployment.md)修改构建和部署命令。也可以通过 CLI 运行 `bun run deploy --dry-run` 本地预演。
 
 ![Davora 文件管理界面，展示示例目录、文件和分类卡片](docs/assets/files.png)
 
@@ -43,4 +44,4 @@
 
 React + Vite 提供网页界面，Hono 运行在 Cloudflare Workers 上，D1 保存目录与权限，私有 R2 存放文件内容。
 
-[部署与升级](docs/deployment.md) · [本地开发](docs/development.md) · [OpenAPI](docs/openapi.json) · [贡献指南](CONTRIBUTING.md) · [报告问题](https://github.com/ryanzen9/Davora/issues) · [安全报告](SECURITY.md) · [MIT 许可](LICENSE)
+[部署与升级](docs/deployment.md) · [本地开发](docs/development.md) · [变更日志](CHANGELOG.md) · [OpenAPI](docs/openapi.json) · [贡献指南](CONTRIBUTING.md) · [报告问题](https://github.com/ryanzen9/Davora/issues) · [安全报告](SECURITY.md) · [MIT 许可](LICENSE)
