@@ -9,3 +9,6 @@ coverage/
 # Local frontend review artifacts
 .playwright-cli/
 output/playwright/
+
+# Local development worktrees
+/workspace/
