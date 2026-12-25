@@ -5,7 +5,7 @@ import app from "../src/index.ts";
 import { applyMigrations } from "./migrations.ts";
 import { mintSecret, secretHash } from "../src/auth/credentials.ts";
 
-it("upgrades pre-management D1/R2 data through all six migrations and validates existing DAV and new web access", async () => {
+it("upgrades pre-management D1/R2 data through all seven migrations and validates existing DAV and new web access", async () => {
   const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
   try {
     await applyMigrations(env.DB, 3);
@@ -27,7 +27,7 @@ it("upgrades pre-management D1/R2 data through all six migrations and validates 
         "INSERT INTO dav_uploads(object_key,user_id,created_at) VALUES ('legacy/key','legacy','2026-01-01')",
       ),
     ]);
-    await applyMigrations(env.DB, 6, 3);
+    await applyMigrations(env.DB, 7, 3);
     const origin = "https://davora.test",
       password = "test-upgrade-password";
     const request = (path: string, method = "GET", data?: object, session?: string) =>

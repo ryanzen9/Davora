@@ -55,6 +55,13 @@ it("WebDAV operations against isolated D1/R2", async (t) => {
     await t.test("OPTIONS, collections, PROPFIND, UTF-8 and malformed XML", async () => {
       const opts = await expect(req("OPTIONS", "/"), 200);
       assert.match(opts.headers.get("Allow")!, /PROPFIND/);
+      assert.equal(opts.headers.get("DAV"), "1, 2");
+      const readonly = await expect(
+        req("OPTIONS", "/", undefined, {}, basic("alice", readToken)),
+        200,
+      );
+      assert.equal(readonly.headers.get("DAV"), "1");
+      assert.doesNotMatch(readonly.headers.get("Allow")!, /(?:LOCK|PUT|DELETE)/);
       await expect(req("MKCOL", "/missing/child"), 409);
       await expect(req("MKCOL", "/docs"), 201);
       await expect(req("MKCOL", "/docs/nested"), 201);
@@ -270,6 +277,138 @@ it("WebDAV operations against isolated D1/R2", async (t) => {
         assert.match(await (await expect(req("GET", file), 200)).text(), /^writer-[ab]$/);
         await expect(req("DELETE", "/bulk-destination", undefined, { Depth: "0" }), 400);
         await expect(req("DELETE", "/bulk-destination"), 204);
+      },
+    );
+    await t.test(
+      "XML dead properties preserve namespaces, attributes and mixed content",
+      async () => {
+        const patch =
+          '<D:propertyupdate xmlns:D="DAV:" xmlns:X="urn:x" xmlns:Y="urn:y" xml:lang="en"><D:set><D:prop><X:meta Y:flag="&quot;&amp;">before<Y:child>safe &lt;tag&gt;</Y:child>after</X:meta></D:prop></D:set></D:propertyupdate>';
+        const result = await expect(req("PROPPATCH", file, patch), 207);
+        assert.match(await result.text(), /200 OK/);
+        const find =
+          '<D:propfind xmlns:D="DAV:" xmlns:X="urn:x"><D:prop><X:meta/></D:prop></D:propfind>';
+        const resultXml = await (
+          await expect(req("PROPFIND", file, find, { Depth: "0" }), 207)
+        ).text();
+        assert.match(
+          resultXml,
+          /<X:meta[^>]*xmlns:X="urn:x"[^>]*xmlns:Y="urn:y"[^>]*Y:flag="&quot;&amp;"[^>]*xml:lang="en">before<Y:child[^>]*>safe &lt;tag&gt;<\/Y:child>after<\/X:meta>/,
+        );
+        const props = await (
+          await expect(
+            req("PROPFIND", file, '<D:propfind xmlns:D="DAV:"><D:propname/></D:propfind>', {
+              Depth: "0",
+            }),
+            207,
+          )
+        ).text();
+        assert.match(props, /urn:x/);
+        assert.doesNotMatch(props, /before|after|safe &lt;tag/);
+        const whitespace =
+          '<D:propertyupdate xmlns:D="DAV:" xmlns:X="urn:x"><D:set><D:prop><X:space value="a&#9;b&#10;c&#13;d">left&#13;right</X:space></D:prop></D:set></D:propertyupdate>';
+        await expect(req("PROPPATCH", file, whitespace), 207);
+        const whitespaceFind =
+          '<D:propfind xmlns:D="DAV:" xmlns:X="urn:x"><D:prop><X:space/></D:prop></D:propfind>';
+        const serialized = await (
+          await expect(req("PROPFIND", file, whitespaceFind, { Depth: "0" }), 207)
+        ).text();
+        assert.match(serialized, /value="a&#9;b&#10;c&#13;d"/);
+        assert.match(serialized, /left&#13;right/);
+      },
+    );
+    await t.test(
+      "Class 2 directory locks, owner metadata, conditional and namespace operations",
+      async () => {
+        const doc =
+          '<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype><D:owner xmlns:X="urn:owner" X:note="a&#9;b&#10;c&#13;d"><D:href>urn:fixture:mac</D:href></D:owner></D:lockinfo>';
+        await expect(req("MKCOL", "/lock-suite"), 201);
+        await expect(req("PUT", "/lock-suite/file.txt", "original"), 201);
+        const one = await expect(req("LOCK", "/lock-suite/file.txt", doc, { Depth: "0" }), 200);
+        const oneToken = one.headers.get("Lock-Token")!;
+        const parentConflict = await expect(
+          req("LOCK", "/lock-suite", doc, { Depth: "infinity" }),
+          207,
+        );
+        const conflictXml = await parentConflict.text();
+        assert.match(conflictXml, /423 Locked/);
+        assert.match(conflictXml, /424 Failed Dependency/);
+        await expect(
+          req("UNLOCK", "/lock-suite/file.txt", undefined, { "Lock-Token": oneToken }),
+          204,
+        );
+        const lock = await expect(
+          req("LOCK", "/lock-suite", doc, { Depth: "infinity", Timeout: "Infinite, Second-45" }),
+          200,
+        );
+        const lockToken = lock.headers.get("Lock-Token")!;
+        assert.equal(lock.headers.get("Timeout"), "Second-3600");
+        const lockInfo = await lock.text();
+        assert.match(lockInfo, /urn:fixture:mac/);
+        assert.match(lockInfo, /X:note="a&#9;b&#10;c&#13;d"/);
+        assert.match(lockInfo, /<D:lockroot><D:href>\/dav\/lock-suite\/<\/D:href>/);
+        const tagged = { If: "<https://davora.test/dav/lock-suite/> (" + lockToken + ")" };
+        const refresh = await expect(
+          req("LOCK", "/lock-suite/file.txt", undefined, {
+            ...tagged,
+            Depth: "1",
+            Timeout: "Second-45, Infinite",
+          }),
+          200,
+        );
+        assert.equal(refresh.headers.get("Lock-Token"), null);
+        assert.equal(refresh.headers.get("Timeout"), "Second-45");
+        assert.match(await refresh.text(), /urn:fixture:mac/);
+        const blocked = await expect(req("DELETE", "/lock-suite/file.txt", undefined), 423);
+        assert.match(await blocked.text(), /lock-token-submitted/);
+        await expect(req("MKCOL", "/lock-suite/new", undefined, tagged), 201);
+        await expect(req("PUT", "/lock-suite/tmp.txt", "updated", tagged), 201);
+        await expect(
+          req("MOVE", "/lock-suite/tmp.txt", undefined, {
+            ...tagged,
+            Destination: "/dav/lock-suite/file.txt",
+            Overwrite: "T",
+          }),
+          204,
+        );
+        assert.equal(
+          await (await expect(req("GET", "/lock-suite/file.txt"), 200)).text(),
+          "updated",
+        );
+        await expect(
+          req("COPY", "/lock-suite/file.txt", undefined, {
+            Destination: "/dav/lock-suite/copy.txt",
+          }),
+          423,
+        );
+        await expect(
+          req("COPY", "/lock-suite/file.txt", undefined, {
+            ...tagged,
+            Destination: "/dav/lock-suite/copy.txt",
+          }),
+          201,
+        );
+        await expect(req("DELETE", "/lock-suite/copy.txt", undefined, tagged), 204);
+        await expect(
+          req("PUT", "/lock-suite/file.txt", "not allowed", {
+            ...tagged,
+            "If-Match": '"invalid,*,tag"',
+          }),
+          412,
+        );
+        await expect(
+          req("PUT", "/lock-suite/file.txt", "not allowed", { ...tagged, "If-Match": '*, "x"' }),
+          400,
+        );
+        await expect(
+          req("PUT", "/lock-suite/file.txt", "blocked", tagged, basic("alice", readToken)),
+          403,
+        );
+        await expect(
+          req("UNLOCK", "/lock-suite/file.txt", undefined, { "Lock-Token": lockToken }),
+          204,
+        );
+        await expect(req("DELETE", "/lock-suite"), 204);
       },
     );
     await t.test("exclusive locks, refresh, token enforcement, and unlock", async () => {
