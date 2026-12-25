@@ -29,6 +29,8 @@ bun run deploy --dry-run
 
 The dry run builds locally without contacting account resources. Supply `CLOUDFLARE_API_TOKEN` through a secret store. Limit access to the target account, with required account read and Workers Scripts, D1 and Workers R2 Storage edit permissions. Custom domains also require zone read and Workers Routes edit permissions for the target zone. Check the [CI guide](https://developers.cloudflare.com/cf/ci/). Never commit secrets.
 
+For local use, run `bunx cf auth login`, unset `CLOUDFLARE_API_TOKEN` and set `DAVORA_USE_CF_LOGIN=1`. The script checks your login and target account. For automated probes behind Access, configure a Service Auth policy for this host only. Verify the target origin before supplying short-lived `DAVORA_ACCESS_ID` and `DAVORA_ACCESS_SECRET` through a secret store.
+
 ```sh
 export CLOUDFLARE_ACCOUNT_ID='<32 hex digits>'
 export DAVORA_WORKER='my-davora'
@@ -44,7 +46,7 @@ For existing resources set `D1_DATABASE_ID` to the actual UUID, specify matching
 
 The script checks private bucket settings and build bindings, applies pending D1 migrations in order (0001–0007 and later), checks for pending SQL and publishes only on success. Investigate permission or migration failures before retrying. Earlier migrations may have committed.
 
-Verify `/ping` returns `pong`, `/api/v1/setup/status` returns a boolean `initialized` and the homepage loads. Access or DNS propagation may block automated probes after deployment. This reports failure without rollback. Keep Access enabled and check in an authorized browser. Upload a sample file, download it and compare it with a WebDAV read. The hosted wizard and Access policy still require independent cloud verification.
+Verify `/ping` returns `pong`, `/api/v1/setup/status` returns a boolean `initialized` and the homepage loads. Access or DNS propagation may block automated probes after deployment. This reports failure without rollback. Keep Access enabled and check in an authorized browser. Upload a sample file, download it and compare it with a WebDAV read. An isolated workers.dev instance passed initial CLI deployment, Access service authentication and data retention checks after redeployment. The hosted wizard has not been tested end to end.
 
 ## Upgrades and recovery
 

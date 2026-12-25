@@ -31,6 +31,8 @@ bun run deploy --dry-run
 
 通过 CI 密钥库或当前终端安全注入 `CLOUDFLARE_API_TOKEN`。令牌仅限目标账户的 Workers Scripts、D1、Workers R2 Storage 读写及所需账户读取权限。自定义域名还需相应区域读取及 Workers Routes 编辑权限。按[官方 CI 指引](https://developers.cloudflare.com/cf/ci/)核对，不使用全局密钥。不要将密钥写入命令历史、仓库或前端变量。
 
+本地也可运行 `bunx cf auth login`，取消设置 `CLOUDFLARE_API_TOKEN`，再设置 `DAVORA_USE_CF_LOGIN=1`。脚本会校验登录状态和目标账户。若要让自动探测通过 Access，请为目标主机单独配置 Service Auth 策略，安全注入短期服务凭据 `DAVORA_ACCESS_ID` 和 `DAVORA_ACCESS_SECRET`。这两个值只用于访问已确认的目标源，请先核对域名。
+
 ```sh
 export CLOUDFLARE_ACCOUNT_ID='<目标账户的 32 位十六进制 ID>'
 export DAVORA_WORKER='my-davora'
@@ -44,7 +46,7 @@ bun run deploy --create
 - D1 名默认等于 Worker 名，桶名默认追加 `-files`。可设置 `DAVORA_DB_NAME`、`DAVORA_BUCKET`。名称限 3–63 个小写字母、数字或中划线，首尾不能为中划线。每个实例独享一对资源。
 - 使用已有资源时，指定真实 `D1_DATABASE_ID`（UUID）、匹配的库名和私有桶名，执行 `bun run deploy`。已有 Worker 必须有单一活动版本，且 DB、FILES 匹配。未指定 UUID 时从活动版本读取。首次配置中断时先核对已建资源，补齐缺失项并显式绑定，切勿删除重建或猜测同名资源。未部署的空 Worker 若无法读取活动版本，请换用全新 Worker 名。
 - 脚本验证目标及 R2 公共域名状态，重建并检查绑定，执行 `cf d1 migrations apply <UUID>` 和 `list`，按序应用 `migrations/` 内 0001–0007 及之后待执行 SQL。确认无待执行项才发布。权限、绑定或迁移报错时先修复原因，已完成的迁移可能已生效。
-- 发布后依次检查 `/ping` 返回 `pong`、`/api/v1/setup/status` 返回布尔状态、首页含应用入口。若 Access 拦截自动探测或 DNS 尚未生效，脚本会在发布后报错，并不会回滚。保持保护，在获准浏览器中手动验证以上三项。再上传并下载测试文件，用独立 WebDAV 凭据核对字节。首次云端流程和 Access 仍需在独立账户验证。
+- 发布后依次检查 `/ping` 返回 `pong`、`/api/v1/setup/status` 返回布尔状态、首页含应用入口。若 Access 拦截自动探测或 DNS 尚未生效，脚本会在发布后报错，并不会回滚。保持保护，在获准浏览器中手动验证以上三项。再上传并下载测试文件，用独立 WebDAV 凭据核对字节。独立 workers.dev 实例已验证 CLI 首次部署、Access 服务凭据和重复部署后的数据保留。按钮向导尚未端到端验证。
 
 ## 升级与恢复
 
