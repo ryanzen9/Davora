@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 184" role="img" aria-label="Davora">
+  <style>
+    .surface { fill: #f7f7f7 }
+    .brand { fill: #171717 }
+    .line { stroke: #d2d2d2 }
+    @media (prefers-color-scheme: dark) {
+      .surface { fill: #1c1c1c }
+      .brand { fill: #fafafa }
+      .line { stroke: #444 }
+    }
+  </style>
+  <defs>
+    <pattern id="dots" x="8" y="4" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="1" class="brand" opacity=".14"/>
+    </pattern>
+    <g id="links" class="line" stroke-width="1.5" fill="none">
+      <path d="M0 92h238M64 44h70q10 0 20 10l28 28q10 10 20 10M16 140h70q10 0 20-10l28-28q10-10 20-10"/>
+      <circle cx="64" cy="44" r="5" class="surface"/>
+      <circle cx="238" cy="92" r="5" class="surface"/>
+      <circle cx="16" cy="140" r="5" class="surface"/>
+    </g>
+  </defs>
+  <rect width="960" height="184" rx="22" class="surface"/>
+  <path fill="url(#dots)" d="M0 20h256v144H0zM704 20h256v144H704z"/>
+  <use href="#links"/>
+  <use href="#links" transform="translate(960 184) rotate(180)"/>
+  <g transform="translate(309 50) scale(1.3125)">
+    <rect width="64" height="64" rx="16" fill="#171717" stroke="#fff" stroke-opacity=".22"/>
+  <path d="M21 43h23a9 9 0 0 0 0-18 13 13 0 0 0-25-2 10 10 0 0 0 2 20Z" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round"/>
+  </g>
+  <text x="412" y="119" class="brand" font-family="Geist,Helvetica Neue,Arial,sans-serif" font-size="78" font-weight="700" letter-spacing="-4">Davora</text>
+</svg>

@@ -1,0 +1,46 @@
+<p align="center">
+  <img src="docs/assets/banner.svg" width="960" alt="Davora" />
+</p>
+
+<h1 align="center">Your files, your cloud.</h1>
+
+<p align="center">A lightweight, self-hosted WebDAV file manager built on Cloudflare.</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ryanzen9/Davora/actions/workflows/ci.yml"><img src="https://github.com/ryanzen9/Davora/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-242424" alt="MIT License" /></a>
+</p>
+
+<p align="center">
+  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" /></a>
+</p>
+
+**Before deploying**, enable R2, restrict first access and override the build and deploy commands in the [deployment guide](docs/deployment.en.md). For a local CLI rehearsal, run `bun run deploy --dry-run`. Version 0.1.0 is in development and has not been released.
+
+![Davora file manager showing sample folders, files and category cards](docs/assets/files.png)
+
+## One workspace, two ways to connect
+
+- Upload, download and organize files in a browser. Browse categories across authorized folders.
+- Open the same files in Finder or another WebDAV client. Refresh to see changes committed on other devices.
+- Create separate user spaces, set storage quotas and grant read-only or read/write access to specific folders.
+- Issue a separate password per device and revoke it without changing your web password.
+- Keep files and metadata in your own Cloudflare account. Review service health and audit events.
+
+## First steps
+
+1. Verify access restrictions, then open the HTTPS homepage. **The first successful visitor becomes the administrator.** Confirm setup before allowing wider access.
+2. In **Files**, open your own folder and upload a file. In the account menu, open **WebDAV connections**, create a credential and save the device password when it appears. It is shown only once.
+3. Press ⌘K in Finder. Paste the URL from the connection details, for example `https://files.example.org/dav/`. Sign in with your username and device password.
+
+Use **Users → Access** to grant a folder and **Revoke** to disconnect a lost device. If sign-in fails, check the exact folder URL, device password and Access policy. Refresh or remount to clear cached listings. Uploads are limited to 16 MiB each. There is no push refresh or offline sync. See [troubleshooting](docs/usage.md) and [protocol limits](docs/architecture.md) in Chinese.
+
+## Project resources
+
+React and Vite serve the UI. Hono runs on Cloudflare Workers. D1 stores directory and permission data, and private R2 holds file contents.
+
+[Deployment and upgrades](docs/deployment.en.md) · [Local development (中文)](docs/development.md) · [OpenAPI](docs/openapi.json) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/ryanzen9/Davora/issues) · [Security](SECURITY.md) · [MIT license](LICENSE)
