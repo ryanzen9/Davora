@@ -12,3 +12,6 @@ output/playwright/
 
 # Local development worktrees
 /workspace/
+
+!.dev.vars.example
+.wrangler/

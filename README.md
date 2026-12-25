@@ -19,7 +19,7 @@
   <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" /></a>
 </p>
 
-**部署前**请先启用 R2、限制首次访问，并按[部署指南](docs/deployment.md)修改构建和部署命令。也可以通过 CLI 运行 `bun run deploy --dry-run` 本地预演。0.1.0 正在准备中，尚未正式发布。
+启用 R2，点击上方 **Deploy to Cloudflare**，在向导中设置并保存至少 32 个字符的随机密钥 `DAVORA_SETUP_KEY`。保留默认构建和部署命令即可。[部署指南](docs/deployment.md) · 0.1.0 正在准备中，尚未正式发布。
 
 ![Davora 文件管理界面，展示示例目录、文件和分类卡片](docs/assets/files.png)
 
@@ -33,7 +33,7 @@
 
 ## 首次使用
 
-1. 确认访问限制有效后，打开 HTTPS 首页创建管理员。**第一个成功提交的人将成为管理员**。确认初始化完成后再开放所需入口。
+1. 打开部署后的 HTTPS 地址，在 **Setup key** 中填入部署时保存的密钥，设置独立的管理员用户名和密码。
 2. 进入 **Files**，打开自己的目录并上传文件。在账户菜单的 **WebDAV connections** 创建设备凭据，保存只显示一次的密码。
 3. 在 Finder 按 ⌘K，输入连接详情中的地址，例如 `https://files.example.org/dav/`。使用用户名和设备密码登录。
 

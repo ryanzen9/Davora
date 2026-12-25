@@ -1,5 +1,9 @@
 export type Permission = "read" | "write" | "manage";
-export type Bindings = Env & { DAVORA_ADMIN_TOKEN?: string };
+export type Bindings = Env & {
+  DAVORA_ADMIN_TOKEN?: string;
+  DAVORA_SETUP_KEY?: string;
+  requireSetupKey?: boolean;
+};
 
 export interface Principal {
   id: string;

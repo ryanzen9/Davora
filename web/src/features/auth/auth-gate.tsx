@@ -17,6 +17,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     "checking",
   );
   const [session, setSession] = useState<SessionUser | null>(null);
+  const [requiresSetupKey, setRequiresSetupKey] = useState(false);
   const [failure, setFailure] = useState("");
   const generation = useRef(0);
   const clearSession = useCallback(() => {
@@ -36,6 +37,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         if (sequence !== generation.current) return;
         if (!status.initialized) {
           setSession(null);
+          setRequiresSetupKey(!!status.requiresSetupKey);
           setPhase("setup");
           return;
         }
@@ -109,13 +111,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (phase !== "ready")
       document.title = phase === "setup" ? "Davora | Setup" : "Davora | Sign in";
   }, [phase]);
-  async function authenticate(username: string, password: string) {
+  async function authenticate(username: string, password: string, setupKey?: string) {
     try {
       const result =
         phase === "setup"
           ? await api.POST("/setup", {
               params: { header: { Origin: window.location.origin } },
-              body: { username, password },
+              body: { username, password, setupKey },
             })
           : await api.POST("/auth/login", {
               params: { header: { Origin: window.location.origin } },
@@ -183,7 +185,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
     );
   return (
     <AuthShell>
-      <AuthForm key={phase} setup={phase === "setup"} authenticate={authenticate} />
+      <AuthForm
+        requiresSetupKey={requiresSetupKey}
+        key={phase}
+        setup={phase === "setup"}
+        authenticate={authenticate}
+      />
     </AuthShell>
   );
 }
@@ -215,13 +222,16 @@ function AuthShell({ children }: { children: ReactNode }) {
 }
 function AuthForm({
   setup,
+  requiresSetupKey,
   authenticate,
 }: {
   setup: boolean;
-  authenticate: (username: string, password: string) => Promise<void>;
+  requiresSetupKey: boolean;
+  authenticate: (username: string, password: string, setupKey?: string) => Promise<void>;
 }) {
   const [username, setUsername] = useState(""),
     [password, setPassword] = useState(""),
+    [setupKey, setSetupKey] = useState(""),
     [confirm, setConfirm] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -243,7 +253,7 @@ function AuthForm({
     }
     setBusy(true);
     try {
-      await authenticate(username.trim(), password);
+      await authenticate(username.trim(), password, requiresSetupKey ? setupKey : undefined);
       setPassword("");
       setConfirm("");
     } catch (e) {
@@ -265,6 +275,24 @@ function AuthForm({
       <CardContent>
         <form className="flex flex-col gap-5" onSubmit={submit}>
           <FieldGroup>
+            {setup && requiresSetupKey && (
+              <Field>
+                <FieldLabel htmlFor="setup-key">Setup key</FieldLabel>
+                <Input
+                  id="setup-key"
+                  type="password"
+                  autoComplete="off"
+                  required
+                  minLength={32}
+                  value={setupKey}
+                  onChange={(e) => setSetupKey(e.target.value)}
+                  disabled={busy}
+                />
+                <FieldDescription>
+                  Enter DAVORA_SETUP_KEY from your Cloudflare deployment.
+                </FieldDescription>
+              </Field>
+            )}
             <Field>
               <FieldLabel htmlFor="username">Username</FieldLabel>
               <Input

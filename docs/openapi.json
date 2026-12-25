@@ -73,7 +73,7 @@
         "operationId": "initializeInstance",
         "tags": ["Setup"],
         "summary": "Create first administrator exactly once",
-        "description": "No setup key. Protect uninitialized public endpoint during deployment; the first successful transaction creates the permanent admin and root.",
+        "description": "Supply setupKey when setup status returns requiresSetupKey. The first successful transaction creates the permanent admin and root.",
         "security": [],
         "x-required-role": "public",
         "responses": {
@@ -127,7 +127,13 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LoginInput"
+                "allOf": [
+                  { "$ref": "#/components/schemas/LoginInput" },
+                  {
+                    "type": "object",
+                    "properties": { "setupKey": { "type": "string", "writeOnly": true } }
+                  }
+                ]
               }
             }
           }
@@ -2816,6 +2822,7 @@
       "SetupStatus": {
         "type": "object",
         "properties": {
+          "requiresSetupKey": { "type": "boolean" },
           "initialized": {
             "type": "boolean"
           }
