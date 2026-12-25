@@ -19,6 +19,7 @@ export default defineConfig(({ mode }) => {
       previewUrls: false,
       compatibilityDate: "2026-12-17",
       entrypoint: "src/index.ts",
+      // Enable Workers Logs with query string redaction for deployment diagnostics.
       observability: {
         redactQueryString: true,
         logs: {
