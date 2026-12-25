@@ -4,21 +4,21 @@
 
 Each instance needs its own Worker, D1 database (`DB`) and private R2 bucket (`FILES`). Enable R2 first. Review [pricing](https://developers.cloudflare.com/workers/platform/pricing/) and limits for Worker CPU, database operations, storage and requests.
 
-## Protect first setup
+## Deploy from GitHub
+
+1. Click [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora), connect GitHub and choose a unique Worker name.
+2. Confirm a new D1 database (`DB`) and private R2 bucket (`FILES`). Generate a random **DAVORA_SETUP_KEY** of at least 32 characters in your password manager and enter it as a Worker secret. Keep the default build and deploy commands and click **Deploy**.
+3. Open the Worker URL. Enter the key in **Setup key** and choose a separate administrator password. The key stops working after initialization. If the wizard omitted the secret, add it in Worker settings under **Variables and Secrets** as a Secret and deploy the change. Setup stays locked until a valid key is configured.
+
+Workers Builds uses `wrangler.json` and the package scripts to build the UI, apply pending migrations to the selected DB and publish the Worker. Update the connected production branch to redeploy. Back up before upgrades and restrict write access to trusted maintainers.
+
+## Protect first setup for CLI deployments
 
 **The first successful visitor can create the administrator.** No setup token is required. Check older installations after upgrading too.
 
-Before publishing, reserve an unused hostname in your Cloudflare zone. Create a self-hosted Cloudflare Access application covering the entire hostname, allowing only your administrator identity. Check for bypass rules. Custom domain deployments disable workers.dev and preview URLs. Use [workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) only if you can restrict the endpoint before publication. If the wizard cannot do this, use a protected custom hostname and the CLI.
+Before publishing, reserve an unused hostname in your Cloudflare zone. Create a self-hosted Cloudflare Access application covering the entire hostname, allowing only your administrator identity. Check for bypass rules. Custom domain deployments disable workers.dev and preview URLs. Use [workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) only if you can restrict the endpoint before publication. Otherwise use a protected custom hostname.
 
 Confirm that an unauthorized browser cannot reach either the homepage or `/api/v1/setup/status`. Sign in through Access, create the administrator, check that `initialized` is true, sign out and back in. Check all alternate hostnames. Only then consider opening `/dav/*` to clients that cannot complete browser authentication. Keep Davora authentication enabled and R2 private.
-
-## Deploy button
-
-[Connect GitHub to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora). Select your own account, repository and unique Worker name. Use a branch containing the deployment scripts. **Override the [default cf commands](https://developers.cloudflare.com/workers/platform/deploy-buttons/#repositories-that-use-cf)**. They skip the web build and migrations and the production build guard will stop them.
-
-- Use the repository root, Node 24 and Bun 1.3.13. Build with `bun install --frozen-lockfile && bun run build`.
-- Deploy with `bun run deploy --create` once, then `bun run deploy`. Provide the variables below at deploy time. The deployment script rebuilds for the verified bindings. Restrict secrets to trusted production branches.
-- Avoid duplicate provisioning. If resources already exist, bind them explicitly. If the wizard cannot configure commands, permissions or access controls, stop and use the CLI.
 
 ## CLI
 
@@ -46,7 +46,7 @@ For existing resources set `D1_DATABASE_ID` to the actual UUID, specify matching
 
 The script checks private bucket settings and build bindings, applies pending D1 migrations in order (0001–0007 and later), checks for pending SQL and publishes only on success. Investigate permission or migration failures before retrying. Earlier migrations may have committed.
 
-Verify `/ping` returns `pong`, `/api/v1/setup/status` returns a boolean `initialized` and the homepage loads. Access or DNS propagation may block automated probes after deployment. This reports failure without rollback. Keep Access enabled and check in an authorized browser. Upload a sample file, download it and compare it with a WebDAV read. An isolated workers.dev instance passed initial CLI deployment, Access service authentication and data retention checks after redeployment. The hosted wizard has not been tested end to end.
+Verify `/ping` returns `pong`, `/api/v1/setup/status` returns a boolean `initialized` and the homepage loads. Access or DNS propagation may block automated probes after deployment. This reports failure without rollback. Keep Access enabled and check in an authorized browser. Upload a sample file, download it and compare it with a WebDAV read. An isolated workers.dev instance passed initial CLI deployment, Access service authentication and data retention checks after redeployment.
 
 ## Upgrades and recovery
 

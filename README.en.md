@@ -19,7 +19,7 @@
   <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" /></a>
 </p>
 
-**Before deploying**, enable R2, restrict first access and override the build and deploy commands in the [deployment guide](docs/deployment.en.md). For a local CLI rehearsal, run `bun run deploy --dry-run`. Version 0.1.0 is in development and has not been released.
+Enable R2, click **Deploy to Cloudflare**, and set `DAVORA_SETUP_KEY` to a random string of at least 32 characters. Save it for the first sign-in. Keep the default build and deploy commands. [Deployment guide](docs/deployment.en.md) · Version 0.1.0 is in development.
 
 ![Davora file manager showing sample folders, files and category cards](docs/assets/files.png)
 
@@ -33,7 +33,7 @@
 
 ## First steps
 
-1. Verify access restrictions, then open the HTTPS homepage. **The first successful visitor becomes the administrator.** Confirm setup before allowing wider access.
+1. Open the deployed HTTPS URL, enter the setup key and create the administrator account with a separate password.
 2. In **Files**, open your own folder and upload a file. In the account menu, open **WebDAV connections**, create a credential and save the device password when it appears. It is shown only once.
 3. Press ⌘K in Finder. Paste the URL from the connection details, for example `https://files.example.org/dav/`. Sign in with your username and device password.
 

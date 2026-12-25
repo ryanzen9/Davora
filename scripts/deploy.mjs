@@ -196,6 +196,10 @@ if (import.meta.main) {
     args.length === 0 || (args.length === 1 && ["--dry-run", "--create"].includes(args[0])),
     "Usage: bun run deploy [--dry-run | --create]",
   );
+  if (process.env.WORKERS_CI === "1" && args.length === 0) {
+    execFileSync("bun", ["run", "deploy:button"], { stdio: "inherit" });
+    process.exit(0);
+  }
   const dry = args[0] === "--dry-run";
   const t = dry ? null : target(process.env);
   const run = (cmd, args, env = process.env) => execFileSync(cmd, args, { stdio: "inherit", env });

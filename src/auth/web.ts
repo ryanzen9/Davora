@@ -58,7 +58,13 @@ function limited(c: Context<AppEnv>) {
 export const web = new Hono<AppEnv>();
 web.onError((_error, c) => c.json({ error: "Service unavailable" }, 503));
 web.use("*", webBoundary);
-web.get("/setup/status", async (c) => c.json({ initialized: !!(await setupDone(c.env.DB)) }));
+web.get("/setup/status", async (c) => {
+  const initialized = !!(await setupDone(c.env.DB));
+  return c.json({
+    initialized,
+    ...(!initialized && c.env.requireSetupKey ? { requiresSetupKey: true } : {}),
+  });
+});
 web.post("/setup", async (c) => {
   if (await setupDone(c.env.DB)) return c.json({ error: "Instance already initialized" }, 409);
   const body = await readObject(c);
@@ -68,6 +74,19 @@ web.post("/setup", async (c) => {
       400,
     );
   if (!(await allowAttempt(c, "setup", body.username))) return limited(c);
+  if (c.env.requireSetupKey) {
+    const key = c.env.DAVORA_SETUP_KEY;
+    if (!key || key.trim().length < 32)
+      return c.json(
+        { error: "Configure DAVORA_SETUP_KEY with at least 32 characters in Cloudflare." },
+        503,
+      );
+    if (
+      typeof body.setupKey !== "string" ||
+      (await secretHash(key)) !== (await secretHash(body.setupKey))
+    )
+      return c.json({ error: "Invalid setup key" }, 403);
+  }
   const account = { id: crypto.randomUUID(), username: body.username, role: "admin" as const };
   const passwordHash = await hashPassword(body.password);
   const token = sessionToken();

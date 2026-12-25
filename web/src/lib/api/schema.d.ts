@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * Create first administrator exactly once
-         * @description No setup key. Protect uninitialized public endpoint during deployment; the first successful transaction creates the permanent admin and root.
+         * @description Supply setupKey when setup status returns requiresSetupKey. The first successful transaction creates the permanent admin and root.
          */
         post: operations["initializeInstance"];
         delete?: never;
@@ -637,6 +637,7 @@ export interface components {
             password: string;
         };
         SetupStatus: {
+            requiresSetupKey?: boolean;
             initialized: boolean;
         };
         SessionUser: {
@@ -930,7 +931,9 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoginInput"];
+                "application/json": components["schemas"]["LoginInput"] & {
+                    setupKey?: string;
+                };
             };
         };
         responses: {

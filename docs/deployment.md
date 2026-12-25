@@ -4,21 +4,21 @@
 
 每个实例需要一个 Worker、一个 D1 数据库（`DB`）和一个私有 R2 桶（`FILES`）。登录自己的 Cloudflare 账户，先启用 R2，检查 Workers CPU、D1 读写、R2 存储和请求的[用量与价格](https://developers.cloudflare.com/workers/platform/pricing/)。不需要 VM 或 Docker。
 
-## 先保护入口
+## 从 GitHub 一键部署
+
+1. 点击 [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora)，连接 GitHub，选择自己的仓库和唯一的 Worker 名称。
+2. 确认新建 D1 数据库（`DB`）和私有 R2 桶（`FILES`）。用密码管理器生成并保存至少 32 个字符的随机密钥，填入 Worker 密钥 **DAVORA_SETUP_KEY**。保留默认构建和部署命令，点击“部署”。
+3. 打开 Worker 地址，在 **Setup key** 中输入密钥，另设管理员密码。初始化成功后，密钥即失效。若向导未提示填写密钥，在 Worker 设置的“变量和机密”中以 Secret 类型添加该密钥并部署更改。密钥缺失或过短时，系统会阻止初始化。
+
+Workers Builds 根据 `wrangler.json` 和项目脚本构建前端，向所选 DB 应用待执行的迁移，再发布 Worker。后续更新关联的生产分支即可重新部署。升级前请备份，仅允许可信维护者写入生产分支。
+
+## CLI 部署前保护入口
 
 **未初始化时，第一位成功提交表单的人将成为管理员。** 没有一次性密钥。旧实例首次升级到支持网页登录的版本也要检查初始化状态。
 
 1. 推荐使用自己 Cloudflare 区域内未占用的专用域名。在 Zero Trust 的 Access 应用中为整个主机添加自托管应用，仅允许管理员身份。先检查策略，避免已有旁路规则。脚本要求显式确认域名，关闭 workers.dev 和预览 URL。不要把其他站点的域名交给部署脚本。
-2. 只使用 `https://<worker>.<subdomain>.workers.dev` 时，先确认目标账户已启用子域，并能在发布前[限制访问](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)。若按钮或控制台无法提前限制，改用受保护的自定义域名。不要先公开再补保护。
+2. 只使用 `https://<worker>.<subdomain>.workers.dev` 时，先确认目标账户已启用子域，并能在发布前[限制访问](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)。若控制台无法提前限制，改用受保护的自定义域名。不要先公开再补保护。
 3. 上线后用未授权浏览器确认首页和 `/api/v1/setup/status` 被拦截，再用获准身份创建管理员。检查状态为 `{"initialized":true}`，退出再登录。确认备用域名没有绕过限制。随后再决定开放范围。Finder 通常不能完成浏览器 Access 登录，可按需单独放行 `/dav/*`，保留 Davora 自身认证。不要公开 R2。
-
-## 从 GitHub 开始
-
-[Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora) 需要连接 GitHub，选择自己的账号、仓库和唯一 Worker 名。**需要自定义命令**。[官方 cf 默认值](https://developers.cloudflare.com/workers/platform/deploy-buttons/#repositories-that-use-cf) 会跳过前端安装和迁移，本项目会中止未指定目标的生产构建。仅在目标分支包含这些脚本时使用。
-
-- 仓库根目录为构建目录。使用 Node 24、Bun 1.3.13，构建命令 `bun install --frozen-lockfile && bun run build`。
-- 部署命令首次用 `bun run deploy --create`，之后改为 `bun run deploy`。下方环境变量必须在部署阶段可用。不要同时启用默认资源预配和脚本创建。若已创建资源，按现有实例配置。若向导不允许覆盖命令、配置权限或预先保护入口，停止并走 CLI。
-- 部署脚本会再次从锁文件构建，以确保验证和上传的是同一实例的产物。仅允许受信任的生产分支使用部署密钥，关闭不需要的自动部署和预览。
 
 ## CLI 与环境变量
 
@@ -46,7 +46,7 @@ bun run deploy --create
 - D1 名默认等于 Worker 名，桶名默认追加 `-files`。可设置 `DAVORA_DB_NAME`、`DAVORA_BUCKET`。名称限 3–63 个小写字母、数字或中划线，首尾不能为中划线。每个实例独享一对资源。
 - 使用已有资源时，指定真实 `D1_DATABASE_ID`（UUID）、匹配的库名和私有桶名，执行 `bun run deploy`。已有 Worker 必须有单一活动版本，且 DB、FILES 匹配。未指定 UUID 时从活动版本读取。首次配置中断时先核对已建资源，补齐缺失项并显式绑定，切勿删除重建或猜测同名资源。未部署的空 Worker 若无法读取活动版本，请换用全新 Worker 名。
 - 脚本验证目标及 R2 公共域名状态，重建并检查绑定，执行 `cf d1 migrations apply <UUID>` 和 `list`，按序应用 `migrations/` 内 0001–0007 及之后待执行 SQL。确认无待执行项才发布。权限、绑定或迁移报错时先修复原因，已完成的迁移可能已生效。
-- 发布后依次检查 `/ping` 返回 `pong`、`/api/v1/setup/status` 返回布尔状态、首页含应用入口。若 Access 拦截自动探测或 DNS 尚未生效，脚本会在发布后报错，并不会回滚。保持保护，在获准浏览器中手动验证以上三项。再上传并下载测试文件，用独立 WebDAV 凭据核对字节。独立 workers.dev 实例已验证 CLI 首次部署、Access 服务凭据和重复部署后的数据保留。按钮向导尚未端到端验证。
+- 发布后依次检查 `/ping` 返回 `pong`、`/api/v1/setup/status` 返回布尔状态、首页含应用入口。若 Access 拦截自动探测或 DNS 尚未生效，脚本会在发布后报错，并不会回滚。保持保护，在获准浏览器中手动验证以上三项。再上传并下载测试文件，用独立 WebDAV 凭据核对字节。独立 workers.dev 实例已验证 CLI 首次部署、Access 服务凭据和重复部署后的数据保留。
 
 ## 升级与恢复
 
