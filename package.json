@@ -9,15 +9,15 @@
     "typecheck": "bun run cf-typegen && tsc --noEmit",
     "format": "oxfmt --write .",
     "lint": "oxlint src test scripts && oxlint web/src --ignore-pattern \"web/src/components/ui/**\" --ignore-pattern \"web/src/lib/api/schema.d.ts\" --ignore-pattern \"web/src/hooks/use-mobile.ts\" --ignore-pattern \"web/src/lib/utils.ts\"",
-    "test": "node --test test/*.test.ts",
+    "test": "node --test test/*.test.ts test/*.test.mjs",
     "test:watch": "node --test --watch test/*.test.ts",
     "build": "bun run web:build && bun run build:worker",
     "check": "bun run web:build && oxfmt --check . && bun run lint && bun run typecheck && bun run test && bun run build:worker",
-    "deploy": "bun run web:build && node scripts/deploy.mjs",
+    "deploy": "node scripts/deploy.mjs",
     "prepare": "husky",
     "test:https": "bun run web:build && node scripts/test-management-https.mjs",
     "web:build": "cd web && bun install --frozen-lockfile && bun run build",
-    "build:worker": "cf build",
+    "build:worker": "DAVORA_BUILD_TARGET=check cf build",
     "db:local": "cf d1 migrations apply 00000000-0000-4000-8000-000000000001 --local"
   },
   "dependencies": {

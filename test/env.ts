@@ -2,7 +2,7 @@ import { Miniflare } from "miniflare";
 import config from "../cloudflare.config.ts";
 
 export async function createTestEnv() {
-  const { name, compatibilityDate, env } = config.worker;
+  const { name, compatibilityDate, env } = config({ mode: "test", isPreview: false }).worker;
   const mf = new Miniflare({
     workers: [
       {
