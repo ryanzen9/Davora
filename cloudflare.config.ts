@@ -19,6 +19,14 @@ export default defineConfig(({ mode }) => {
       previewUrls: false,
       compatibilityDate: "2026-12-17",
       entrypoint: "src/index.ts",
+      observability: {
+        redactQueryString: true,
+        logs: {
+          enabled: true,
+          headSamplingRate: 1,
+          invocationLogs: true,
+        },
+      },
       assets: {
         notFoundHandling: "single-page-application",
         runWorkerFirst: ["/api", "/api/*", "/dav", "/dav/*", "/ping"],
