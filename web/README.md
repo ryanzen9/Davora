@@ -1,6 +1,6 @@
 # Davora web — live management UI
 
-React/Vite implementation of the [Davora V1 frontend design](https://linear.app/ryanzeng/document/davora-前端设计规范与技术选型-v1-89876154fdd7), using the existing management REST API over the same HTTPS origin. shadcn Nova/Radix primitives, Neutral light/dark token system, Geist, Lucide and Bento work areas remain the UI foundation.
+React/Vite client for the [same-origin management API](../docs/openapi.json). The interface uses shadcn, Radix, Geist and Lucide.
 
 ## Local live development
 
@@ -18,9 +18,9 @@ No browser storage holds credentials, tokens or file data. HttpOnly/Secure/SameS
 
 ## Contract and boundaries
 
-`src/lib/api/schema.d.ts` is generated directly from `../docs/openapi.json`; do not hand-edit it. `bun run generate:api` regenerates and `bun run check:api` verifies drift. `openapi-fetch` is the typed management API client. Binary transfer uses same-origin browser requests rather than JSON; server enforces 16 MiB and existing same-space/ETag restrictions. The existing API lists one directory at a time; file type quick filters apply only to the loaded directory page, not a global index (no global category-query API yet). A separate backend category endpoint is future work.
+`src/lib/api/schema.d.ts` is generated directly from `../docs/openapi.json`; do not hand-edit it. `bun run generate:api` regenerates and `bun run check:api` verifies drift. `openapi-fetch` is the typed management API client. Binary transfer uses same-origin browser requests rather than JSON; server enforces 16 MiB and existing same-space/ETag restrictions. Category cards query files across the currently authorized directories.
 
-Routes `/`, `/files`, `/users`, `/system` are served as SPA navigation; `/api`, `/api/*`, `/dav`, `/dav/*`, `/ping` are Worker-first. Deployment still requires an explicitly triggered production workflow and applied D1 migrations.
+Routes `/`, `/files`, `/users`, `/system` are served as SPA navigation; `/api`, `/api/*`, `/dav`, `/dav/*`, `/ping` are Worker-first. See the [deployment guide](../docs/deployment.en.md) for CLI and CI migrations.
 
 ## Verify
 
