@@ -8,7 +8,7 @@ From the repository root (not `web/`):
 
 ```sh
 bun install --frozen-lockfile
-bunx wrangler d1 migrations apply DB --local
+bun run db:local
 bun run dev
 ```
 

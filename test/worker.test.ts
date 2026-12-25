@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { getPlatformProxy } from "wrangler";
+import { createTestEnv } from "./env.ts";
 import app from "../src/index.ts";
 
 it("returns plain text pong", async () => {
@@ -17,7 +17,7 @@ it("returns JSON for unknown routes", async () => {
 });
 
 it("can read and write both local bindings", async () => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await env.DB.exec("CREATE TABLE probe (name TEXT)");
     await env.DB.prepare("INSERT INTO probe VALUES (?)").bind("sample").run();

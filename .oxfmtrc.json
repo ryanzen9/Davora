@@ -1,10 +1,8 @@
 {
   "ignorePatterns": [
-    "worker-configuration.d.ts",
     "bun.lock",
-    "wrangler.production.json",
+    ".cloudflare/**",
     "dist/**",
-    ".wrangler/**",
     "web/bun.lock",
     "web/dist/**",
     "web/src/lib/api/schema.d.ts",

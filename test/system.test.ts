@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { getPlatformProxy } from "wrangler";
+import { createTestEnv } from "./env.ts";
 import app from "../src/index.ts";
 import { applyMigrations } from "./migrations.ts";
 const origin = "https://davora.test",
@@ -11,7 +11,7 @@ const cookie = (r: Response) => {
   return v.split(";")[0];
 };
 it("system health, quota and usage share the DAV/REST commit transaction; audit is safe", async () => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB);
     const req = (
@@ -202,7 +202,7 @@ it("system health, quota and usage share the DAV/REST commit transaction; audit 
   }
 });
 it("0006 upgrade calculates logical byte and file totals without inventing history", async () => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB, 5);
     await env.DB.prepare("INSERT INTO users(id,username) VALUES ('old','old')").run();

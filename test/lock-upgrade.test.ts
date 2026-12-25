@@ -1,12 +1,12 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { getPlatformProxy } from "wrangler";
+import { createTestEnv } from "./env.ts";
 import app from "../src/index.ts";
 import { applyMigrations } from "./migrations.ts";
 import { secretHash } from "../src/auth/credentials.ts";
 
 it("0007 preserves pre-existing resource locks and supports refresh/unlock on upgraded data", async () => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB, 6);
     const secret = "dv_" + "e".repeat(64);

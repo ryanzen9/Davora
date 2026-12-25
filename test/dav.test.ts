@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { getPlatformProxy } from "wrangler";
+import { createTestEnv } from "./env.ts";
 import app from "../src/index.ts";
 import { applyMigrations } from "./migrations.ts";
 import { collectObjects } from "../src/dav/gc.ts";
@@ -15,7 +15,7 @@ const basic = (username: string, secret: string) => "Basic " + btoa(username + "
 const prop = (n: string) => "<D:" + n + "/>";
 
 it("WebDAV operations against isolated D1/R2", async (t) => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB);
     await env.DB.batch([

@@ -10,14 +10,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 // Real local Worker (not app.request), isolated D1/R2 and synthetic credentials.
 // TLS validation is disabled only for this loopback self-signed test request.
 const state = await mkdtemp(join(tmpdir(), "davora-management-https-"));
-const cli = resolve("node_modules/wrangler/bin/wrangler.js");
-const config = { ...process.env, CI: "true", WRANGLER_HIDE_BANNER: "true" };
+const cli = resolve("node_modules/cf/bin/cf");
 let child,
   logs = "";
 const server = createServer();
 await new Promise((res, rej) => server.listen(0, "127.0.0.1", res).once("error", rej));
 const port = server.address().port;
 await new Promise((res, rej) => server.close((e) => (e ? rej(e) : res())));
+const config = { ...process.env, CI: "true", DAVORA_STATE: state, DAVORA_PORT: String(port) };
 const origin = `https://127.0.0.1:${port}`;
 const api = "/api/v1",
   password = "local-test-password-2026";
@@ -67,29 +67,18 @@ function checked(response, status, label) {
 }
 const cookie = (r) => r.headers["set-cookie"][0].split(";")[0];
 try {
-  const migrate = spawnSync(
-    process.execPath,
-    [cli, "d1", "migrations", "apply", "DB", "--local", "--persist-to", state],
-    { env: config, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 60000 },
-  );
+  const migrate = spawnSync("bun", ["run", "db:local", "--persist-to", state], {
+    env: config,
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+    timeout: 60000,
+  });
   assert.equal(migrate.status, 0, "Local migrations failed: " + (migrate.stderr ?? ""));
-  child = spawn(
-    process.execPath,
-    [
-      cli,
-      "dev",
-      "--local",
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      String(port),
-      "--local-protocol",
-      "https",
-      "--persist-to",
-      state,
-    ],
-    { env: config, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] },
-  );
+  child = spawn(process.execPath, [cli, "dev"], {
+    env: config,
+    detached: process.platform !== "win32",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   for (const pipe of [child.stdout, child.stderr])
     pipe.on("data", (x) => {
       logs = (logs + String(x)).slice(-12000);

@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun run web:build && wrangler dev --local --local-protocol https",
-    "cf-typegen": "wrangler types",
+    "dev": "bun run web:build && cf dev",
+    "cf-typegen": "cf workers types",
     "typecheck": "bun run cf-typegen && tsc --noEmit",
     "format": "oxfmt --write .",
     "lint": "oxlint src test scripts && oxlint web/src --ignore-pattern \"web/src/components/ui/**\" --ignore-pattern \"web/src/lib/api/schema.d.ts\" --ignore-pattern \"web/src/hooks/use-mobile.ts\" --ignore-pattern \"web/src/lib/utils.ts\"",
@@ -17,19 +17,24 @@
     "prepare": "husky",
     "test:https": "bun run web:build && node scripts/test-management-https.mjs",
     "web:build": "cd web && bun install --frozen-lockfile && bun run build",
-    "build:worker": "wrangler deploy --dry-run --outdir dist"
+    "build:worker": "cf build",
+    "db:local": "cf d1 migrations apply 00000000-0000-4000-8000-000000000001 --local"
   },
   "dependencies": {
     "hono": "5.0.5",
     "saxes": "6.0.0"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "2.2.3",
     "@types/node": "26.6.12",
+    "@vitejs/plugin-basic-ssl": "2.3.0",
+    "cf": "1.4.0",
     "husky": "9.1.7",
+    "miniflare": "5.20261217.1",
     "oxfmt": "0.84.0",
     "oxlint": "1.99.0",
     "typescript": "7.1.2",
-    "wrangler": "4.177.0"
+    "vite": "8.4.6"
   },
   "engines": {
     "node": "^22.19.0 || ^24.11.0 || >=26.0.0"
