@@ -11,7 +11,7 @@ import { api, ApiError, errorMessage, expectData, expectOk } from "@/lib/api/cli
 import type { SessionUser } from "@/lib/api/types";
 import { useTheme } from "@/lib/theme";
 
-export function AuthGate({ children, onLogin }: { children: ReactNode; onLogin: () => void }) {
+export function AuthGate({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [phase, setPhase] = useState<"checking" | "setup" | "login" | "failed" | "ready">(
     "checking",
@@ -127,9 +127,10 @@ export function AuthGate({ children, onLogin }: { children: ReactNode; onLogin: 
       if (me.id !== user.id) throw new Error("Session could not be verified.");
       await queryClient.cancelQueries();
       queryClient.clear();
-      onLogin();
-      setSession(me);
-      setPhase("ready");
+      // A newly authenticated identity starts a fresh router/query instance.
+      // Reset the route with real document navigation, avoiding stale search
+      // state or waiting on a router adapter that was unmounted at sign-out.
+      window.location.replace("/files");
     } catch (error) {
       if (phase === "setup" && error instanceof ApiError && error.status === 409) void load();
       throw error;

@@ -251,6 +251,22 @@ try {
       "REST sees DAV upload",
     ).body.items.some((f) => f.name === "from-dav.txt"),
   );
+  assert.deepEqual(
+    checked(
+      await call("GET", api + "/resources/categories", { session: own }),
+      200,
+      "owner global categories",
+    ).body.counts,
+    { images: 0, videos: 0, documents: 2, other: 0 },
+  );
+  assert.equal(
+    checked(
+      await call("GET", api + "/resources/categories", { session: visitor }),
+      200,
+      "unauthorized categories",
+    ).body.counts.documents,
+    0,
+  );
   const grant = checked(
     await call("POST", api + "/admin/users/" + guest.id + "/grants", {
       session: admin,
@@ -259,6 +275,42 @@ try {
     201,
     "grant",
   ).body.grant;
+  assert.equal(
+    checked(
+      await call("GET", api + "/resources/categories", { session: visitor }),
+      200,
+      "granted global categories",
+    ).body.counts.documents,
+    2,
+  );
+  const categoryPage = checked(
+    await call("GET", api + "/resources/categories/documents?limit=1", { session: visitor }),
+    200,
+    "granted category page",
+  ).body;
+  assert.equal(categoryPage.directory, null);
+  assert.deepEqual(categoryPage.breadcrumbs, []);
+  assert.equal(categoryPage.items.length, 1);
+  assert.equal(categoryPage.items[0].permission, "read");
+  assert.ok(["/test.txt", "/from-dav.txt"].includes(categoryPage.items[0].path));
+  assert.ok(categoryPage.nextCursor);
+  const categoryNext = checked(
+    await call(
+      "GET",
+      api + "/resources/categories/documents?limit=1&cursor=" + categoryPage.nextCursor,
+      { session: visitor },
+    ),
+    200,
+    "category next page",
+  ).body;
+  assert.notEqual(categoryPage.items[0].id, categoryNext.items[0].id);
+  checked(
+    await call("GET", api + "/resources/categories/images?cursor=" + categoryPage.nextCursor, {
+      session: visitor,
+    }),
+    400,
+    "cross-category cursor rejected",
+  );
   checked(
     await call("GET", api + "/resources/" + file.id + "/content", { session: visitor }),
     200,
@@ -283,6 +335,22 @@ try {
     await call("GET", api + "/resources/" + file.id, { session: visitor }),
     404,
     "revoked view",
+  );
+  assert.equal(
+    checked(
+      await call("GET", api + "/resources/categories", { session: visitor }),
+      200,
+      "revoked category counts",
+    ).body.counts.documents,
+    0,
+  );
+  assert.deepEqual(
+    checked(
+      await call("GET", api + "/resources/categories/documents", { session: visitor }),
+      200,
+      "revoked category listing",
+    ).body.items,
+    [],
   );
   checked(
     await call("PATCH", api + "/admin/users/" + user.id + "/quota", {

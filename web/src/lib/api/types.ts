@@ -9,5 +9,5 @@ export type SystemStatus = components["schemas"]["SystemStatus"];
 export type Credential = components["schemas"]["CredentialListItem"];
 export type Grant = components["schemas"]["GrantListItem"];
 export type AuditEvent = components["schemas"]["AuditEvent"];
-export type Category = "images" | "videos" | "documents" | "other";
+export type Category = components["schemas"]["FileCategory"];
 export type Sort = "name" | "size" | "modifiedAt";

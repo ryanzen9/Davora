@@ -105,7 +105,7 @@ createRoot(document.getElementById("root")!).render(
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
-          <AuthGate onLogin={() => router.history.replace("/files")}>
+          <AuthGate>
             <RouterProvider router={router} />
           </AuthGate>
           <ThemedToaster />
