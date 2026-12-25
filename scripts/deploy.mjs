@@ -38,8 +38,18 @@ export function target(env) {
     /^https:\/\/[a-z0-9.-]+$/.test(origin) && new URL(origin).origin === origin,
     "Set DAVORA_ORIGIN to an HTTPS origin without a trailing slash",
   );
-  if (origin.endsWith(".workers.dev"))
-    check(new URL(origin).hostname.split(".")[0] === worker, "Worker URL mismatch");
+  const host = new URL(origin).hostname;
+  if (host.endsWith(".workers.dev")) {
+    check(
+      !env.DAVORA_CUSTOM_DOMAIN && host.split(".").length === 4 && host.split(".")[0] === worker,
+      "Worker URL mismatch",
+    );
+  } else {
+    check(
+      host === env.DAVORA_CUSTOM_DOMAIN && host.includes("."),
+      "Confirm DAVORA_CUSTOM_DOMAIN matches DAVORA_ORIGIN",
+    );
+  }
   if (id) uuid(id);
   return { worker, db, bucket, origin, account, id };
 }

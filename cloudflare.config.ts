@@ -9,11 +9,13 @@ export default defineConfig(({ mode }) => {
   if (!local && !target)
     throw Error("Use bun run build or bun run deploy to include assets and migrations");
   const remote = target === "remote";
+  const domain = remote && process.env.DAVORA_CUSTOM_DOMAIN;
   const id = remote ? process.env.DAVORA_DEPLOY_DB : undefined;
   if (remote && (!id || id === localDatabaseId)) throw Error("Missing remote database UUID");
   return {
     worker: {
       name: remote ? process.env.DAVORA_WORKER! : "davora",
+      ...(domain ? { workersDev: false, domains: [domain] } : {}),
       previewUrls: false,
       compatibilityDate: "2026-12-17",
       entrypoint: "src/index.ts",

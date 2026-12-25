@@ -6,6 +6,7 @@ import { localDatabaseId } from "../cloudflare.config.ts";
 const id = "12345678-1234-4321-8031-123456789abc";
 const env = {
   DAVORA_WORKER: "studio",
+  DAVORA_CUSTOM_DOMAIN: "studio.example.org",
   DAVORA_ORIGIN: "https://studio.example.org",
   CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
   CLOUDFLARE_API_TOKEN: "mock",
@@ -28,6 +29,10 @@ function fake(responses) {
   };
 }
 test("deployment rejects local IDs, bad origins and absent credentials", () => {
+  assert.throws(
+    () => target({ ...env, DAVORA_CUSTOM_DOMAIN: "other.example.org" }),
+    /CUSTOM_DOMAIN/,
+  );
   for (const D1_DATABASE_ID of [localDatabaseId, "invalid", "00000000-0000-0000-0000-000000000000"])
     assert.throws(() => target({ ...env, D1_DATABASE_ID }), /UUID|DATABASE_ID/);
   assert.throws(

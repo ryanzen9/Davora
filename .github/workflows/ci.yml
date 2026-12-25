@@ -67,6 +67,7 @@ jobs:
       - run: bun run deploy
         env:
           DAVORA_WORKER: ${{ vars.DAVORA_WORKER }}
+          DAVORA_CUSTOM_DOMAIN: ${{ vars.DAVORA_CUSTOM_DOMAIN }}
           DAVORA_ORIGIN: ${{ vars.DAVORA_ORIGIN }}
           DAVORA_DB_NAME: ${{ vars.DAVORA_DB_NAME }}
           DAVORA_BUCKET: ${{ vars.DAVORA_BUCKET }}
