@@ -4,18 +4,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --local",
+    "dev": "bun run web:build && wrangler dev --local --local-protocol https",
     "cf-typegen": "wrangler types",
     "typecheck": "bun run cf-typegen && tsc --noEmit",
     "format": "oxfmt --write .",
     "lint": "oxlint src test scripts && oxlint web/src --ignore-pattern \"web/src/components/ui/**\" --ignore-pattern \"web/src/lib/api/schema.d.ts\" --ignore-pattern \"web/src/hooks/use-mobile.ts\" --ignore-pattern \"web/src/lib/utils.ts\"",
     "test": "node --test test/*.test.ts",
     "test:watch": "node --test --watch test/*.test.ts",
-    "build": "wrangler deploy --dry-run --outdir dist",
-    "check": "oxfmt --check . && bun run lint && bun run typecheck && bun run test && bun run build",
-    "deploy": "node scripts/deploy.mjs",
+    "build": "bun run web:build && bun run build:worker",
+    "check": "bun run web:build && oxfmt --check . && bun run lint && bun run typecheck && bun run test && bun run build:worker",
+    "deploy": "bun run web:build && node scripts/deploy.mjs",
     "prepare": "husky",
-    "test:https": "node scripts/test-management-https.mjs"
+    "test:https": "bun run web:build && node scripts/test-management-https.mjs",
+    "web:build": "cd web && bun install --frozen-lockfile && bun run build",
+    "build:worker": "wrangler deploy --dry-run --outdir dist"
   },
   "dependencies": {
     "hono": "5.0.5",

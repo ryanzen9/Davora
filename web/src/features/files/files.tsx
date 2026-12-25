@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
 import {
   Archive,
@@ -96,22 +96,24 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet";
-import { useMock } from "@/lib/api/mock-context";
+import { useSession } from "@/lib/api/session";
+import { ApiError, errorMessage } from "@/lib/api/client";
+import type { Category, Resource, Sort } from "@/lib/api/types";
+import { formatBytes, formatDate } from "@/lib/format";
 import {
-  addResource,
-  ancestors,
   categoryOf,
-  formatBytes,
-  formatDate,
-  listResources,
-  relocateResource,
-  removeResource,
-  renameResource,
-  visible,
-  type Category,
-  type Resource,
-  type Sort,
-} from "@/lib/api/mock";
+  listFiles,
+  getFile,
+  createFolder,
+  renameFile,
+  moveOrCopyFile,
+  deleteFile,
+  uploadFile,
+  replaceFile,
+  downloadFile,
+  resourceQueryKey,
+} from "./files-api";
+import { DestinationPicker } from "./destination-picker";
 import { cn } from "cn";
 const categories: { id: Category; label: string; icon: LucideIcon }[] = [
   { id: "images", label: "Images", icon: Image },
@@ -177,186 +179,276 @@ function useWide() {
 }
 
 export function FilesPage() {
-  const { state, revision, session, update } = useMock();
+  const { session } = useSession();
+  const queryClient = useQueryClient();
   const search = useSearch({ from: "/files" }),
     navigate = useNavigate(),
     wide = useWide();
-  const folderId = search.folder === "all" ? null : (search.folder ?? `r-${session.username}`);
-  const category = search.category ?? null;
+  const folderId = !search.folder || search.folder === "all" ? null : search.folder;
+  const category = folderId ? (search.category ?? null) : null;
   const [sort, setSort] = useState<Sort>("name"),
     [order, setOrder] = useState<"asc" | "desc">("asc");
+  const pagingKey = JSON.stringify([folderId, sort, order]);
+  const [paging, setPaging] = useState<{ key: string; cursors: (string | undefined)[] }>({
+    key: pagingKey,
+    cursors: [undefined],
+  });
+  const cursors = paging.key === pagingKey ? paging.cursors : [undefined];
+  const cursor = cursors.at(-1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [edit, setEdit] = useState<{ kind: "new" | "rename"; resource?: Resource } | null>(null);
+  const [edit, setEdit] = useState<
+    { kind: "new"; parentId: string } | { kind: "rename"; resource: Resource } | null
+  >(null);
   const [name, setName] = useState(""),
     [error, setError] = useState("");
   const [deleting, setDeleting] = useState<Resource | null>(null);
   const [relocate, setRelocate] = useState<{ resource: Resource; copy: boolean } | null>(null);
-  const [destination, setDestination] = useState("");
+  const [destination, setDestination] = useState<Resource | null>(null);
+  const [destinationName, setDestinationName] = useState("");
+  const [replacement, setReplacement] = useState<{ resource: Resource; file: File | null } | null>(
+    null,
+  );
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const uploadRef = useRef<HTMLInputElement>(null);
   const query = useQuery({
-    queryKey: ["resources", session.id, revision, folderId, category, sort, order],
-    queryFn: async () => listResources(state, session, folderId, category, sort, order),
+    queryKey: [...resourceQueryKey(session.id), "list", folderId, cursor, sort, order],
+    queryFn: ({ signal }) => listFiles(folderId, cursor, sort, order, signal),
   });
   const page = query.data;
-  const selected = page?.items.find((r) => r.id === selectedId) ?? null;
+  // TanStack Table data and column definitions must stay stable between renders.
+  const items = useMemo(
+    () => (page?.items ?? []).filter((r) => !category || categoryOf(r) === category),
+    [page?.items, category],
+  );
+  const selectedRow = query.isError ? undefined : items.find((r) => r.id === selectedId);
+  const detailQuery = useQuery({
+    queryKey: [...resourceQueryKey(session.id), "detail", selectedRow?.id],
+    queryFn: ({ signal }) => getFile(selectedRow!.id, signal),
+    enabled: !!selectedRow,
+  });
+  const selected = selectedRow && detailQuery.isSuccess ? detailQuery.data : null;
   const location = page?.directory;
-  const editable = !category && location?.permission === "write";
-  const go = (folder: string | null, cat?: Category) => {
-    setSelectedId(null);
-    void navigate({ to: "/files", search: { folder: folder ?? "all", category: cat } });
+  const editable = location?.permission === "write" && !query.isError && !busy;
+  const go = useCallback(
+    (folder: string | null, cat?: Category) => {
+      setSelectedId(null);
+      void navigate({ to: "/files", search: { folder: folder ?? "all", category: cat } });
+    },
+    [navigate],
+  );
+  const navigateFolder = useCallback(
+    (r: Resource) => {
+      if (r.kind === "directory") go(r.id);
+      else setSelectedId(r.id);
+    },
+    [go],
+  );
+  const refresh = async () => {
+    setPaging({ key: pagingKey, cursors: [undefined] });
+    await queryClient.invalidateQueries({ queryKey: ["session", session.id] });
   };
-  const navigateFolder = (r: Resource) => {
-    if (r.kind === "directory") go(r.id);
-    else setSelectedId(r.id);
-  };
-  const mutate = (fn: () => ReturnType<typeof addResource>, message: string) => {
+  const mutate = async (fn: () => Promise<void>, message?: string) => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
     try {
-      update(fn());
-      toast.success(message);
+      await fn();
+      if (message) toast.success(message);
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      toast.error(e instanceof Error ? e.message : String(e));
+      const detail =
+        e instanceof ApiError && (e.status === 412 || e.status === 428)
+          ? errorMessage(e) + " Close this dialog and reopen the item to use its refreshed version."
+          : errorMessage(e);
+      setError(detail);
+      toast.error(detail);
       return false;
+    } finally {
+      try {
+        await refresh();
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
-  const writable = (r: Resource) => r.permission === "write" && r.parentId !== null;
-  const actions = (r: Resource): Action[] => [
-    ...(r.kind === "directory"
-      ? [{ label: "Open folder", icon: FolderOpen, run: () => navigateFolder(r) }]
-      : []),
-    { label: "Details", icon: Info, run: () => setSelectedId(r.id) },
-    ...(r.kind === "file"
-      ? [
-          {
-            label: "Download (mock)",
-            icon: Download,
-            run: () => toast.info("No binary content is stored in this mock preview."),
-          },
-        ]
-      : []),
-    {
-      label: "Rename",
-      icon: Pencil,
-      disabled: !writable(r),
-      run: () => {
-        setSelectedId(r.id);
-        setName(r.name);
-        setError("");
-        setEdit({ kind: "rename", resource: r });
+  const writable = useCallback(
+    (r: Resource) => r.permission === "write" && r.parentId !== null,
+    [],
+  );
+  const actions = useCallback(
+    (r: Resource): Action[] => [
+      ...(r.kind === "directory"
+        ? [{ label: "Open folder", icon: FolderOpen, run: () => navigateFolder(r) }]
+        : []),
+      { label: "Details", icon: Info, run: () => setSelectedId(r.id) },
+      ...(r.kind === "file"
+        ? [
+            { label: "Download", icon: Download, run: () => downloadFile(r) },
+            {
+              label: "Replace file…",
+              icon: Upload,
+              disabled: !writable(r) || busy,
+              run: () => {
+                setError("");
+                setReplacement({ resource: r, file: null });
+              },
+            },
+          ]
+        : []),
+      {
+        label: "Rename",
+        icon: Pencil,
+        disabled: !writable(r) || busy,
+        run: () => {
+          setSelectedId(r.id);
+          setName(r.name);
+          setError("");
+          setEdit({ kind: "rename", resource: r });
+        },
       },
-    },
-    {
-      label: "Move to…",
-      icon: MoveRight,
-      disabled: !writable(r),
-      run: () => {
-        setError("");
-        setDestination("");
-        setRelocate({ resource: r, copy: false });
+      {
+        label: "Move to…",
+        icon: MoveRight,
+        disabled: !writable(r) || busy,
+        run: () => {
+          setError("");
+          setDestination(null);
+          setDestinationName(r.name);
+          setRelocate({ resource: r, copy: false });
+        },
       },
-    },
-    {
-      label: "Copy to…",
-      icon: Copy,
-      disabled: r.parentId === null,
-      run: () => {
-        setError("");
-        setDestination("");
-        setRelocate({ resource: r, copy: true });
+      {
+        label: "Copy to…",
+        icon: Copy,
+        disabled: r.parentId === null || busy,
+        run: () => {
+          setError("");
+          setDestination(null);
+          setDestinationName(r.name);
+          setRelocate({ resource: r, copy: true });
+        },
       },
-    },
-    {
-      label: "Delete",
-      icon: Trash2,
-      destructive: true,
-      disabled: !writable(r),
-      run: () => setDeleting(r),
-    },
-  ];
-  const columns: ColumnDef<Resource>[] = [
-    {
-      id: "name",
-      header: "Name",
-      cell: ({ row }) => {
-        const r = row.original,
-          Icon = itemIcon(r);
-        return (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              navigateFolder(r);
-            }}
-            className="flex w-full min-w-0 items-center gap-3 text-left"
-          >
-            <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-foreground">
-              <Icon className="size-4" />
-            </span>
-            <span className="min-w-0 flex flex-col gap-0.5">
-              <span className="truncate font-medium">{r.name}</span>
-              {category && <span className="truncate text-xs text-muted-foreground">{r.path}</span>}
-            </span>
-          </button>
-        );
+      {
+        label: "Delete",
+        icon: Trash2,
+        destructive: true,
+        disabled: !writable(r) || busy,
+        run: () => {
+          setError("");
+          setDeleting(r);
+        },
       },
-    },
-    {
-      id: "type",
-      header: "Type",
-      cell: ({ row }) => <span className="text-muted-foreground">{typeName(row.original)}</span>,
-    },
-    {
-      id: "size",
-      header: "Size",
-      cell: ({ row }) => (
-        <span className="text-muted-foreground tabular-nums">
-          {row.original.kind === "directory" ? "—" : formatBytes(row.original.size)}
-        </span>
-      ),
-    },
-    {
-      id: "modified",
-      header: "Modified",
-      cell: ({ row }) => (
-        <span className="text-muted-foreground whitespace-nowrap">
-          {formatDate(row.original.modifiedAt)}
-        </span>
-      ),
-    },
-    {
-      id: "actions",
-      header: () => <span className="sr-only">Actions</span>,
-      cell: ({ row }) => (
-        <div className="flex justify-end">
-          <ActionMenus actions={actions(row.original)} label={row.original.name} />
-        </div>
-      ),
-    },
-  ];
+    ],
+    [busy, navigateFolder, writable],
+  );
+  const columns = useMemo<ColumnDef<Resource>[]>(
+    () => [
+      {
+        id: "name",
+        header: "Name",
+        cell: ({ row }) => {
+          const r = row.original,
+            Icon = itemIcon(r);
+          return (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                navigateFolder(r);
+              }}
+              className="flex w-full min-w-0 items-center gap-3 text-left"
+            >
+              <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-foreground">
+                <Icon className="size-4" />
+              </span>
+              <span className="min-w-0 flex flex-col gap-0.5">
+                <span className="truncate font-medium">{r.name}</span>
+                {category && (
+                  <span className="truncate text-xs text-muted-foreground">{r.path}</span>
+                )}
+              </span>
+            </button>
+          );
+        },
+      },
+      {
+        id: "type",
+        header: "Type",
+        cell: ({ row }) => <span className="text-muted-foreground">{typeName(row.original)}</span>,
+      },
+      {
+        id: "size",
+        header: "Size",
+        cell: ({ row }) => (
+          <span className="text-muted-foreground tabular-nums">
+            {row.original.kind === "directory" ? "—" : formatBytes(row.original.size)}
+          </span>
+        ),
+      },
+      {
+        id: "modified",
+        header: "Modified",
+        cell: ({ row }) => (
+          <span className="text-muted-foreground whitespace-nowrap">
+            {formatDate(row.original.modifiedAt)}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        cell: ({ row }) => (
+          <div className="flex justify-end">
+            <ActionMenus actions={actions(row.original)} label={row.original.name} />
+          </div>
+        ),
+      },
+    ],
+    [category, navigateFolder, actions],
+  );
   const table = useReactTable({
-    data: page?.items ?? [],
+    data: items,
     columns,
     getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
+    autoResetPageIndex: false,
     getRowId: (r) => r.id,
   });
-  const counts = categories.map((c) => listResources(state, session, null, c.id).items.length);
-  const destinations = relocate
-    ? state.resources.filter(
-        (r) =>
-          r.kind === "directory" &&
-          visible(state, session, r)?.permission === "write" &&
-          ancestors(state, r.id)[0]?.id === ancestors(state, relocate.resource.id)[0]?.id &&
-          !ancestors(state, r.id).some((a) => a.id === relocate.resource.id) &&
-          r.id !== state.resources.find((x) => x.id === relocate.resource.id)?.parentId,
-      )
-    : [];
-  const detail = selected && (
+  const counts = categories.map(
+    (c) => (page?.items ?? []).filter((r) => categoryOf(r) === c.id).length,
+  );
+  const detail = selected ? (
     <ResourceDetails
       resource={selected}
       onClose={() => setSelectedId(null)}
       actions={actions(selected)}
     />
+  ) : (
+    selectedRow && (
+      <CardContent className="flex flex-col gap-3 py-4">
+        <div className="flex justify-between items-center">
+          <span>Details</span>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setSelectedId(null)}
+            aria-label="Close details"
+          >
+            <X />
+          </Button>
+        </div>
+        {detailQuery.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {errorMessage(detailQuery.error)}
+          </p>
+        ) : (
+          <Skeleton className="h-40" />
+        )}
+      </CardContent>
+    )
   );
   return (
     <section className="flex flex-col gap-6 min-w-0">
@@ -377,35 +469,40 @@ export function FilesPage() {
           multiple
           hidden
           onChange={(e) => {
-            let next = state;
-            let done = 0;
-            if (folderId)
-              for (const f of Array.from(e.target.files ?? [])) {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            if (!folderId || !files.length || !editable) return;
+            void mutate(async () => {
+              let done = 0;
+              for (const file of files) {
                 try {
-                  next = addResource(next, session, folderId, f.name, {
-                    size: f.size,
-                    type: f.type,
-                  });
+                  await uploadFile(folderId, file);
                   done++;
                 } catch (err) {
-                  toast.error(err instanceof Error ? err.message : String(err));
+                  toast.error(file.name + ": " + errorMessage(err));
+                  if (err instanceof ApiError && err.status === 401) break;
                 }
               }
-            if (done) {
-              update(next);
-              toast.success(`${done} mock file${done > 1 ? "s" : ""} added`);
-            }
-            e.target.value = "";
+              if (done)
+                toast.success(
+                  `Uploaded ${done} of ${files.length} file${files.length === 1 ? "" : "s"}`,
+                );
+            });
           }}
         />
       </div>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4" aria-label="File categories">
+      <div
+        className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4"
+        aria-label="File categories on this directory page"
+      >
         {categories.map((c, i) => (
           <button
             key={c.id}
             aria-pressed={category === c.id}
+            disabled={!folderId || query.isPending || query.isError || busy}
+            title="Filters the current directory page only"
             className="min-w-0 text-left rounded-2xl focus-visible:outline"
-            onClick={() => (category === c.id ? go(folderId) : go(null, c.id))}
+            onClick={() => (category === c.id ? go(folderId) : go(folderId, c.id))}
           >
             <Card
               className={cn(
@@ -424,7 +521,7 @@ export function FilesPage() {
               <CardContent className="flex flex-col gap-1">
                 <span className="text-sm font-medium">{c.label}</span>
                 <span className="text-xs text-muted-foreground">
-                  {counts[i]} {counts[i] === 1 ? "file" : "files"}
+                  {folderId && page ? `${counts[i]} on this page` : "Open a folder to filter"}
                 </span>
               </CardContent>
             </Card>
@@ -434,7 +531,7 @@ export function FilesPage() {
       <div
         className={cn(
           "grid gap-4 min-w-0 items-start",
-          wide && selected ? "grid-cols-[minmax(0,1fr)_20rem]" : "grid-cols-1",
+          wide && selectedRow ? "grid-cols-[minmax(0,1fr)_20rem]" : "grid-cols-1",
         )}
       >
         <Card className="workspace-panel min-w-0 gap-3">
@@ -448,7 +545,7 @@ export function FilesPage() {
                 </CardTitle>
                 <CardDescription>
                   {category
-                    ? "Across authorized folders · mock classification"
+                    ? "Filtering the current directory page only"
                     : location?.permission === "read"
                       ? "Read-only folder"
                       : "Directory contents"}
@@ -459,7 +556,8 @@ export function FilesPage() {
                   variant="ghost"
                   size="icon"
                   aria-label="Back"
-                  disabled={!window.history.state?.__TSR_index}
+                  aria-disabled={busy}
+                  disabled={busy || !window.history.state?.__TSR_index}
                   onClick={() => history.back()}
                 >
                   <ArrowLeft />
@@ -468,6 +566,7 @@ export function FilesPage() {
                   variant="ghost"
                   size="icon"
                   aria-label="Forward"
+                  disabled={busy}
                   onClick={() => history.forward()}
                 >
                   <ArrowRight />
@@ -476,7 +575,8 @@ export function FilesPage() {
                   variant="ghost"
                   size="icon"
                   aria-label="Refresh"
-                  onClick={() => void query.refetch()}
+                  disabled={busy || query.isFetching}
+                  onClick={() => void refresh()}
                 >
                   <RefreshCw />
                 </Button>
@@ -536,7 +636,7 @@ export function FilesPage() {
                   onClick={() => {
                     setName("");
                     setError("");
-                    setEdit({ kind: "new" });
+                    if (folderId) setEdit({ kind: "new", parentId: folderId });
                   }}
                 >
                   <FolderPlus data-icon="inline-start" />
@@ -544,7 +644,7 @@ export function FilesPage() {
                 </Button>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" aria-label="Sort files">
+                    <Button variant="outline" aria-label="Sort files" disabled={busy}>
                       <ChevronsUpDown data-icon="inline-start" />
                       <span className="hidden sm:inline">Sort</span>
                     </Button>
@@ -555,6 +655,7 @@ export function FilesPage() {
                         <DropdownMenuItem
                           key={s}
                           onSelect={() => {
+                            setSelectedId(null);
                             setOrder(sort === s && order === "asc" ? "desc" : "asc");
                             setSort(s);
                           }}
@@ -584,9 +685,9 @@ export function FilesPage() {
               <Empty>
                 <EmptyHeader>
                   <EmptyTitle>Unable to load files</EmptyTitle>
-                  <EmptyDescription>Try refreshing this directory.</EmptyDescription>
+                  <EmptyDescription>{errorMessage(query.error)}</EmptyDescription>
                 </EmptyHeader>
-                <Button onClick={() => void query.refetch()}>Retry</Button>
+                <Button onClick={() => void refresh()}>Retry</Button>
               </Empty>
             ) : folderId && !category && !location ? (
               <Empty>
@@ -598,27 +699,29 @@ export function FilesPage() {
                 </EmptyHeader>
                 <Button onClick={() => go(null)}>All directories</Button>
               </Empty>
-            ) : !page?.items.length ? (
+            ) : !items.length ? (
               <Empty>
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
                     <FolderOpen />
                   </EmptyMedia>
                   <EmptyTitle>
-                    {category ? "No files in this category" : "This folder is empty"}
+                    {category ? "No matching files on this page" : "This folder is empty"}
                   </EmptyTitle>
                   <EmptyDescription>
-                    {editable
-                      ? "Upload a file or create a folder to get started."
-                      : "No items are available here."}
+                    {category
+                      ? "Choose another category or page."
+                      : editable
+                        ? "Upload a file or create a folder to get started."
+                        : "No items are available here."}
                   </EmptyDescription>
                 </EmptyHeader>
-                {editable && (
+                {editable && !category && (
                   <Button
                     onClick={() => {
                       setName("");
                       setError("");
-                      setEdit({ kind: "new" });
+                      if (folderId) setEdit({ kind: "new", parentId: folderId });
                     }}
                   >
                     New folder
@@ -690,16 +793,46 @@ export function FilesPage() {
               </Table>
             )}
           </CardContent>
-          <div className="flex items-center justify-between px-4 text-xs text-muted-foreground">
-            <span>{page?.items.length ?? 0} items</span>
-            <span>{location?.permission === "read" ? "Read only" : "Mock directory"}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 text-xs text-muted-foreground">
+            <span>
+              {items.length}
+              {category
+                ? ` of ${page?.items.length ?? 0} items on this page`
+                : " items on this page"}
+              {location?.permission === "read" ? " · Read only" : ""}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={cursors.length === 1 || query.isFetching || busy}
+                onClick={() => {
+                  setSelectedId(null);
+                  setPaging({ key: pagingKey, cursors: cursors.slice(0, -1) });
+                }}
+              >
+                Previous
+              </Button>
+              <span>Page {cursors.length}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!page?.nextCursor || query.isFetching || busy}
+                onClick={() => {
+                  setSelectedId(null);
+                  setPaging({ key: pagingKey, cursors: [...cursors, page!.nextCursor!] });
+                }}
+              >
+                Next
+              </Button>
+            </div>
           </div>
         </Card>
         {wide && detail && <Card className="workspace-panel sticky top-4">{detail}</Card>}
       </div>
       {!wide && (
         <Sheet
-          open={!!selected}
+          open={!!selectedRow}
           onOpenChange={(v) => {
             if (!v) setSelectedId(null);
           }}
@@ -716,27 +849,33 @@ export function FilesPage() {
       <Dialog
         open={!!edit}
         onOpenChange={(v) => {
-          if (!v) setEdit(null);
+          if (!v && !busy) setEdit(null);
         }}
       >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{edit?.kind === "new" ? "New folder" : "Rename item"}</DialogTitle>
-            <DialogDescription>Changes are saved only in this mock session.</DialogDescription>
+            <DialogDescription>
+              {edit?.kind === "new"
+                ? "Create a folder in this directory."
+                : "Rename this item without replacing an existing item."}
+            </DialogDescription>
           </DialogHeader>
           <form
             className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault();
               if (!edit) return;
-              const ok = mutate(
+              const action = edit;
+              void mutate(
                 () =>
-                  edit.kind === "new"
-                    ? addResource(state, session, folderId!, name.trim())
-                    : renameResource(state, session, edit.resource!.id, name.trim()),
-                edit.kind === "new" ? "Folder created" : "Name updated",
-              );
-              if (ok) setEdit(null);
+                  action.kind === "new"
+                    ? createFolder(action.parentId, name.trim())
+                    : renameFile(action.resource, name.trim()),
+                action.kind === "new" ? "Folder created" : "Name updated",
+              ).then((ok) => {
+                if (ok) setEdit(null);
+              });
             }}
           >
             <FieldGroup>
@@ -747,16 +886,19 @@ export function FilesPage() {
                   autoFocus
                   required
                   value={name}
+                  disabled={busy}
                   onChange={(e) => setName(e.target.value)}
                 />
                 {error && <FieldDescription role="alert">{error}</FieldDescription>}
               </Field>
             </FieldGroup>
             <DialogFooter>
-              <Button variant="outline" type="button" onClick={() => setEdit(null)}>
+              <Button variant="outline" type="button" disabled={busy} onClick={() => setEdit(null)}>
                 Cancel
               </Button>
-              <Button type="submit">{edit?.kind === "new" ? "Create folder" : "Save name"}</Button>
+              <Button type="submit" disabled={busy}>
+                {busy ? "Saving…" : edit?.kind === "new" ? "Create folder" : "Save name"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -764,28 +906,39 @@ export function FilesPage() {
       <AlertDialog
         open={!!deleting}
         onOpenChange={(v) => {
-          if (!v) setDeleting(null);
+          if (!v && !busy) setDeleting(null);
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the item and any descendants from the mock session only.
+              This permanently removes the item and any descendants. It cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              onClick={() => {
+              disabled={busy}
+              onClick={(event) => {
+                event.preventDefault();
                 if (deleting) {
-                  mutate(() => removeResource(state, session, deleting.id), "Item deleted");
-                  setSelectedId(null);
+                  void mutate(() => deleteFile(deleting), "Item deleted").then((ok) => {
+                    if (ok) {
+                      setDeleting(null);
+                      setSelectedId(null);
+                    }
+                  });
                 }
               }}
             >
-              Delete
+              {busy ? "Deleting…" : "Delete"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -793,7 +946,7 @@ export function FilesPage() {
       <Dialog
         open={!!relocate}
         onOpenChange={(v) => {
-          if (!v) setRelocate(null);
+          if (!v && !busy) setRelocate(null);
         }}
       >
         <DialogContent>
@@ -802,59 +955,137 @@ export function FilesPage() {
               {relocate?.copy ? "Copy" : "Move"} {relocate?.resource.name}
             </DialogTitle>
             <DialogDescription>
-              Choose a writable folder within the same user space.
+              Browse writable folders. The server checks that the source and destination are in the
+              same user space. Existing items will not be overwritten.
             </DialogDescription>
           </DialogHeader>
           <form
             className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault();
-              if (
-                relocate &&
-                mutate(
-                  () =>
-                    relocateResource(
-                      state,
-                      session,
-                      relocate.resource.id,
-                      destination,
-                      relocate.copy,
-                    ),
-                  relocate.copy ? "Item copied" : "Item moved",
-                )
-              ) {
-                setRelocate(null);
-                setSelectedId(null);
-              }
+              if (!relocate || !destination) return;
+              const action = relocate;
+              void mutate(
+                () =>
+                  moveOrCopyFile(
+                    action.resource,
+                    destination.id,
+                    destinationName.trim(),
+                    action.copy,
+                  ),
+                action.copy ? "Item copied" : "Item moved",
+              ).then((ok) => {
+                if (ok) {
+                  setRelocate(null);
+                  setSelectedId(null);
+                }
+              });
             }}
           >
+            {relocate && (
+              <DestinationPicker
+                key={relocate.resource.id}
+                sessionId={session.id}
+                source={relocate.resource}
+                chosen={destination}
+                onChoose={setDestination}
+                disabled={busy}
+              />
+            )}
             <Field>
-              <FieldLabel htmlFor="destination">Destination</FieldLabel>
-              <select
-                id="destination"
+              <FieldLabel htmlFor="destination-name">Name at destination</FieldLabel>
+              <Input
+                id="destination-name"
                 required
-                value={destination}
-                onChange={(e) => setDestination(e.target.value)}
-                className="rounded-md border bg-card p-2 text-sm"
-              >
-                <option value="">Choose a folder</option>
-                {destinations.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {visible(state, session, r)?.path}
-                  </option>
-                ))}
-              </select>
-              {!destinations.length && (
-                <FieldDescription>No eligible destination.</FieldDescription>
+                value={destinationName}
+                onChange={(e) => setDestinationName(e.target.value)}
+                disabled={busy}
+              />
+              {destination && (
+                <FieldDescription>
+                  Selected: {destination.path} ({destination.name})
+                </FieldDescription>
               )}
               {error && <FieldDescription role="alert">{error}</FieldDescription>}
             </Field>
             <DialogFooter>
-              <Button variant="outline" type="button" onClick={() => setRelocate(null)}>
+              <Button
+                variant="outline"
+                type="button"
+                disabled={busy}
+                onClick={() => setRelocate(null)}
+              >
                 Cancel
               </Button>
-              <Button disabled={!destination} type="submit">
+              <Button
+                disabled={
+                  !destination ||
+                  !destinationName.trim() ||
+                  busy ||
+                  !!(
+                    relocate &&
+                    destination.id === relocate.resource.parentId &&
+                    destinationName.trim() === relocate.resource.name
+                  )
+                }
+                type="submit"
+              >
                 {relocate?.copy ? "Copy here" : "Move here"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={!!replacement}
+        onOpenChange={(v) => {
+          if (!v && !busy) setReplacement(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Replace {replacement?.resource.name}?</DialogTitle>
+            <DialogDescription>
+              Choose a new local file (maximum 16 MiB). This replaces the selected file's content
+              only, using its current displayed version.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!replacement?.file) return;
+              const { resource, file } = replacement;
+              void mutate(() => replaceFile(resource, file), "File content replaced").then((ok) => {
+                if (ok) setReplacement(null);
+              });
+            }}
+          >
+            <Field>
+              <FieldLabel htmlFor="replace-file">New file content</FieldLabel>
+              <Input
+                type="file"
+                id="replace-file"
+                required
+                disabled={busy}
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  setReplacement((current) => (current ? { ...current, file } : null));
+                }}
+              />
+              {error && <FieldDescription role="alert">{error}</FieldDescription>}
+            </Field>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setReplacement(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={!replacement?.file || busy}>
+                {busy ? "Replacing…" : "Replace file"}
               </Button>
             </DialogFooter>
           </form>
@@ -911,7 +1142,7 @@ function ResourceDetails({
         </dl>
         <div className="flex flex-wrap gap-2">
           {actions
-            .filter((a) => ["Download (mock)", "Rename", "Open folder"].includes(a.label))
+            .filter((a) => ["Download", "Rename", "Open folder"].includes(a.label))
             .map((a) => (
               <Button key={a.label} variant="outline" disabled={a.disabled} onClick={a.run}>
                 <a.icon data-icon="inline-start" />

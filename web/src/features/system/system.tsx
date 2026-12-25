@@ -5,14 +5,22 @@ import {
   Users,
   Files,
   CircleCheck,
+  CircleAlert,
   Server,
   RefreshCw,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
-import { useMock } from "@/lib/api/mock-context";
-import { formatBytes, formatDate, systemStatus } from "@/lib/api/mock";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { errorMessage } from "@/lib/api/client";
+import { useSession } from "@/lib/api/session";
+import { formatBytes, formatDateTime } from "@/lib/format";
+import type { SystemStatus } from "@/lib/api/types";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -21,46 +29,63 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { toast } from "sonner";
-export function SystemPage() {
-  const { state } = useMock(),
-    status = systemStatus(state),
-    totals = status.totals;
+import { auditPageKey, fetchAuditPage, fetchSystemStatus, systemStatusKey } from "./system-api";
+
+function ErrorNotice({
+  error,
+  retry,
+  pending,
+}: {
+  error: unknown;
+  retry: () => void;
+  pending: boolean;
+}) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3"
+    >
+      <p className="text-sm text-destructive flex items-center gap-2">
+        <CircleAlert className="size-4 shrink-0" />
+        {errorMessage(error)}
+      </p>
+      <Button variant="outline" size="sm" onClick={retry} disabled={pending}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
+function HealthCards({ status }: { status: SystemStatus | undefined }) {
+  const totals = status?.totals;
   const metrics = [
     {
       label: "System status",
-      value: status.status === "ok" ? "Operational" : "Degraded",
-      detail: "Mock health response",
+      value: status ? (status.status === "ok" ? "Operational" : "Degraded") : "—",
+      detail: status ? "Storage availability" : "Unavailable",
       icon: Activity,
     },
     {
       label: "Users",
       value: totals?.users ?? "—",
-      detail: `${totals?.activeUsers ?? "—"} active`,
+      detail: totals ? `${totals.activeUsers} active` : "Unavailable",
       icon: Users,
     },
-    { label: "Files", value: totals?.fileCount ?? "—", detail: "Logical file count", icon: Files },
+    {
+      label: "Files",
+      value: totals?.fileCount ?? "—",
+      detail: totals ? "Logical file count" : "Unavailable",
+      icon: Files,
+    },
     {
       label: "Storage used",
       value: totals ? formatBytes(totals.usedBytes) : "—",
-      detail: "Logical content size",
+      detail: totals ? "Logical content size" : "Unavailable",
       icon: HardDrive,
     },
   ];
   return (
-    <section className="flex flex-col gap-6 min-w-0">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">System</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Service health, storage and recent activity.
-          </p>
-        </div>
-        <Button variant="outline" onClick={() => toast.info("Mock health response refreshed")}>
-          <RefreshCw data-icon="inline-start" />
-          Refresh
-        </Button>
-      </div>
+    <>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {metrics.map((m) => (
           <Card key={m.label} className="workspace-panel">
@@ -90,27 +115,38 @@ export function SystemPage() {
               {
                 label: "D1 metadata",
                 detail: "Directory and account records",
-                value: status.storage.metadata,
+                value: status?.storage.metadata,
                 icon: Database,
               },
               {
                 label: "R2 content",
                 detail: "File object storage",
-                value: status.storage.content,
+                value: status?.storage.content,
                 icon: HardDrive,
               },
             ].map((s) => (
               <div key={s.label} className="flex items-center gap-3">
-                <span className="size-10 grid place-items-center rounded-lg bg-muted">
+                <span className="size-10 grid place-items-center rounded-lg bg-muted shrink-0">
                   <s.icon className="size-5" />
                 </span>
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
                   <p className="font-medium text-sm">{s.label}</p>
                   <p className="text-xs text-muted-foreground">{s.detail}</p>
                 </div>
-                <Badge variant="outline" className="gap-1">
-                  <CircleCheck className="size-3" />
-                  {s.value === "ok" ? "Available" : "Unavailable"}
+                <Badge
+                  variant={s.value === "unavailable" ? "destructive" : "outline"}
+                  className="gap-1"
+                >
+                  {s.value === "ok" ? (
+                    <CircleCheck />
+                  ) : s.value === "unavailable" ? (
+                    <CircleAlert />
+                  ) : null}
+                  {s.value === "ok"
+                    ? "Available"
+                    : s.value === "unavailable"
+                      ? "Unavailable"
+                      : "Unknown"}
                 </Badge>
               </div>
             ))}
@@ -123,66 +159,239 @@ export function SystemPage() {
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <div className="flex items-center gap-3">
-              <span className="grid size-10 place-items-center rounded-lg bg-muted">
+              <span className="grid size-10 place-items-center rounded-lg bg-muted shrink-0">
                 <Server className="size-5" />
               </span>
               <div className="flex-1">
                 <p className="font-medium">Management API</p>
                 <p className="text-xs text-muted-foreground">Contract version</p>
               </div>
-              <Badge variant="secondary">{status.apiVersion}</Badge>
+              <Badge variant="secondary">{status?.apiVersion ?? "—"}</Badge>
             </div>
             <div className="flex justify-between gap-2 text-sm">
               <span className="text-muted-foreground">Initialized</span>
-              <span>{totals?.initialized === 1 ? "Yes" : "No"}</span>
+              <span>
+                {totals === undefined || totals === null
+                  ? "Unknown"
+                  : totals.initialized === 1
+                    ? "Yes"
+                    : "No"}
+              </span>
             </div>
             <div className="flex justify-between gap-2 text-sm">
-              <span className="text-muted-foreground">Environment</span>
-              <Badge variant="outline">Mock preview</Badge>
+              <span className="text-muted-foreground">API status</span>
+              <Badge variant="outline">{status ? "Responding" : "Unknown"}</Badge>
             </div>
           </CardContent>
         </Card>
       </div>
+    </>
+  );
+}
+
+function HealthSkeletons() {
+  return (
+    <div role="status" aria-label="Loading system health" className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {Array.from({ length: 4 }, (_, i) => (
+          <Card key={i} className="workspace-panel">
+            <CardHeader>
+              <Skeleton className="h-4 w-24" />
+            </CardHeader>
+            <CardContent className="flex flex-col gap-2">
+              <Skeleton className="h-7 w-28 max-w-full" />
+              <Skeleton className="h-3 w-20" />
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Skeleton className="h-52" />
+        <Skeleton className="h-52" />
+      </div>
+    </div>
+  );
+}
+
+export function SystemPage() {
+  const { session } = useSession();
+  if (!session.capabilities.manageSystem) {
+    return (
+      <p role="alert" className="text-sm text-muted-foreground">
+        You do not have permission to view system status.
+      </p>
+    );
+  }
+  return <SystemWorkspace key={session.id} sessionId={session.id} />;
+}
+
+function SystemWorkspace({ sessionId }: { sessionId: string }) {
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const cursor = cursors[cursors.length - 1] ?? null;
+  const health = useQuery({
+    queryKey: systemStatusKey(sessionId),
+    queryFn: ({ signal }) => fetchSystemStatus(signal),
+    refetchInterval: 30_000,
+  });
+  const audit = useQuery({
+    queryKey: auditPageKey(sessionId, cursor),
+    queryFn: ({ signal }) => fetchAuditPage(cursor, signal),
+  });
+  const refreshing = health.isFetching || audit.isFetching;
+  const page = audit.data;
+  return (
+    <section className="flex flex-col gap-6 min-w-0">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">System</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Service health, storage and recent activity.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          disabled={refreshing}
+          onClick={() => {
+            void health.refetch();
+            void audit.refetch();
+          }}
+        >
+          <RefreshCw
+            data-icon="inline-start"
+            className={refreshing ? "animate-spin motion-reduce:animate-none" : undefined}
+          />
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </Button>
+      </div>
+      {health.isPending ? (
+        <HealthSkeletons />
+      ) : (
+        <>
+          {health.isError && (
+            <ErrorNotice
+              error={health.error}
+              retry={() => void health.refetch()}
+              pending={health.isFetching}
+            />
+          )}
+          <HealthCards status={health.isError ? undefined : health.data} />
+        </>
+      )}
       <Card className="workspace-panel min-w-0">
         <CardHeader>
           <CardTitle>Audit log</CardTitle>
-          <CardDescription>Example events matching the management API contract.</CardDescription>
+          <CardDescription>Recorded management events, newest first.</CardDescription>
         </CardHeader>
         <CardContent className="px-0">
-          <Table className="min-w-[600px]">
-            <TableHeader>
-              <TableRow>
-                <TableHead className="px-4">Time (UTC)</TableHead>
-                <TableHead>Actor</TableHead>
-                <TableHead>Event</TableHead>
-                <TableHead>Object</TableHead>
-                <TableHead>Subject</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {state.audit.events.map((e) => (
-                <TableRow key={e.id} className="h-12">
-                  <TableCell className="px-4 text-muted-foreground">
-                    {formatDate(e.createdAt)}
-                  </TableCell>
-                  <TableCell>
-                    {state.users.users.find((u) => u.id === e.actorId)?.username ?? "Unknown"}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="secondary">{e.kind}</Badge>
-                  </TableCell>
-                  <TableCell className="capitalize">{e.subjectType}</TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {state.users.users.find((u) => u.id === e.subjectUserId)?.username ??
-                      e.subjectId ??
-                      "—"}
-                  </TableCell>
+          {audit.isError ? (
+            <div className="px-4">
+              <ErrorNotice
+                error={audit.error}
+                retry={() => void audit.refetch()}
+                pending={audit.isFetching}
+              />
+            </div>
+          ) : (
+            <Table className="min-w-[640px]" aria-label="Audit events">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="px-4">Time (UTC)</TableHead>
+                  <TableHead>Actor ID</TableHead>
+                  <TableHead>Event</TableHead>
+                  <TableHead>Object</TableHead>
+                  <TableHead>Subject ID</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {audit.isPending ? (
+                  Array.from({ length: 5 }, (_, i) => (
+                    <TableRow key={i} className="h-12" aria-label="Loading audit events">
+                      {Array.from({ length: 5 }, (_, j) => (
+                        <TableCell key={j} className={j === 0 ? "px-4" : undefined}>
+                          <Skeleton className="h-4 w-20" />
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))
+                ) : page?.events.length ? (
+                  page.events.map((event) => (
+                    <TableRow key={event.id} className="h-12">
+                      <TableCell className="px-4 text-muted-foreground" title={event.createdAt}>
+                        {formatDateTime(event.createdAt)}
+                      </TableCell>
+                      <TableCell>
+                        <Id value={event.actorId} />
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="secondary">{event.kind}</Badge>
+                      </TableCell>
+                      <TableCell className="capitalize">{event.subjectType}</TableCell>
+                      <TableCell>
+                        <Id value={event.subjectId} />
+                        {event.subjectUserId && event.subjectUserId !== event.subjectId && (
+                          <p
+                            className="text-xs text-muted-foreground mt-1"
+                            title={event.subjectUserId}
+                          >
+                            User: <Id value={event.subjectUserId} />
+                          </p>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow>
+                    <TableCell colSpan={5} className="px-4 py-10 text-center text-muted-foreground">
+                      No audit events on this page.
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          )}
+          <div className="flex items-center justify-between border-t px-4 pt-4 text-sm text-muted-foreground gap-3">
+            <span>
+              Page {cursors.length}
+              {page && !audit.isError ? ` · ${page.events.length} events` : ""}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={cursors.length === 1 || audit.isFetching}
+                onClick={() =>
+                  setCursors((current) => (current.length > 1 ? current.slice(0, -1) : current))
+                }
+              >
+                <ChevronLeft data-icon="inline-start" /> Previous
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={audit.isFetching || audit.isError || !page?.nextCursor}
+                onClick={() => {
+                  if (page?.nextCursor)
+                    setCursors((current) =>
+                      current.at(-1) === cursor ? [...current, page.nextCursor] : current,
+                    );
+                }}
+              >
+                Next <ChevronRight data-icon="inline-end" />
+              </Button>
+            </div>
+          </div>
         </CardContent>
       </Card>
     </section>
+  );
+}
+
+function Id({ value }: { value: string | null }) {
+  return value === null ? (
+    <span className="text-muted-foreground">—</span>
+  ) : (
+    <span className="font-mono text-xs whitespace-normal break-all" title={value}>
+      {value}
+    </span>
   );
 }

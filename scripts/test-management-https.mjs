@@ -106,6 +106,29 @@ try {
     await sleep(500);
   }
   assert.ok(ready, "Local HTTPS worker did not start");
+  // Static frontend routes share the HTTPS origin; never intercept API or DAV.
+  for (const path of ["/", "/files", "/users", "/system"]) {
+    const page = checked(
+      await call("GET", path, { headers: { Accept: "text/html", "Sec-Fetch-Mode": "navigate" } }),
+      200,
+      "SPA " + path,
+    );
+    assert.match(page.headers["content-type"], /text\/html/);
+    assert.match(page.body, /id="root"/);
+  }
+  const unknown = await call("GET", api + "/not-a-route", {
+    headers: { Accept: "text/html", "Sec-Fetch-Mode": "navigate" },
+  });
+  assert.ok([401, 404].includes(unknown.status), "Unknown API route must not fall back to SPA");
+  assert.doesNotMatch(unknown.headers["content-type"] ?? "", /text\/html/);
+  checked(
+    await call("GET", "/dav/nonexistent", {
+      headers: { Accept: "text/html", "Sec-Fetch-Mode": "navigate" },
+    }),
+    401,
+    "DAV stays worker-first",
+  );
+
   assert.equal(
     checked(await call("GET", api + "/setup/status"), 200, "setup status").body.initialized,
     false,
