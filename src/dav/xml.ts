@@ -17,7 +17,11 @@ export const xmlEscape = (value: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
+    .replaceAll("'", "&apos;")
+    .replaceAll("\r", "&#13;");
+// XML normalizes literal TAB/LF/CR in attributes; references preserve their value.
+const xmlAttributeEscape = (value: string) =>
+  xmlEscape(value).replaceAll("\t", "&#9;").replaceAll("\n", "&#10;");
 export const sameName = (a: Name, b: Name) => a.uri === b.uri && a.local === b.local;
 export const isDav = (a: Name, local: string) => a.uri === DAV && a.local === local;
 export const href = (resource: Pick<Resource, "path" | "kind">) =>
@@ -27,7 +31,7 @@ export const href = (resource: Pick<Resource, "path" | "kind">) =>
 export const tag = (name: Name, contents = "") => {
   if (name.uri === DAV) return `<D:${name.local}>${contents}</D:${name.local}>`;
   if (!name.uri) return `<${name.local} xmlns="">${contents}</${name.local}>`;
-  return `<P:${name.local} xmlns:P="${xmlEscape(name.uri)}">${contents}</P:${name.local}>`;
+  return `<P:${name.local} xmlns:P="${xmlAttributeEscape(name.uri)}">${contents}</P:${name.local}>`;
 };
 
 // Serialize only elements produced by the namespace-aware, bounded parser.
@@ -38,10 +42,10 @@ export function serializeElement(element: Element, inherited?: Map<string, strin
     .filter(
       ([prefix, uri]) => prefix !== "xml" && prefix !== "xmlns" && inherited?.get(prefix) !== uri,
     )
-    .map(([prefix, uri]) => ` xmlns${prefix ? ":" + prefix : ""}="${xmlEscape(uri)}"`)
+    .map(([prefix, uri]) => ` xmlns${prefix ? ":" + prefix : ""}="${xmlAttributeEscape(uri)}"`)
     .join("");
   const attributes = element.attrs
-    .map((attribute) => ` ${attribute.qname}="${xmlEscape(attribute.value)}"`)
+    .map((attribute) => ` ${attribute.qname}="${xmlAttributeEscape(attribute.value)}"`)
     .join("");
   const currentNamespaces = new Map(element.namespaces);
   const content = element.content

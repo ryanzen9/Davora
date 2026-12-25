@@ -305,13 +305,23 @@ it("WebDAV operations against isolated D1/R2", async (t) => {
         ).text();
         assert.match(props, /urn:x/);
         assert.doesNotMatch(props, /before|after|safe &lt;tag/);
+        const whitespace =
+          '<D:propertyupdate xmlns:D="DAV:" xmlns:X="urn:x"><D:set><D:prop><X:space value="a&#9;b&#10;c&#13;d">left&#13;right</X:space></D:prop></D:set></D:propertyupdate>';
+        await expect(req("PROPPATCH", file, whitespace), 207);
+        const whitespaceFind =
+          '<D:propfind xmlns:D="DAV:" xmlns:X="urn:x"><D:prop><X:space/></D:prop></D:propfind>';
+        const serialized = await (
+          await expect(req("PROPFIND", file, whitespaceFind, { Depth: "0" }), 207)
+        ).text();
+        assert.match(serialized, /value="a&#9;b&#10;c&#13;d"/);
+        assert.match(serialized, /left&#13;right/);
       },
     );
     await t.test(
       "Class 2 directory locks, owner metadata, conditional and namespace operations",
       async () => {
         const doc =
-          '<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype><D:owner><D:href>urn:fixture:mac</D:href></D:owner></D:lockinfo>';
+          '<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype><D:owner xmlns:X="urn:owner" X:note="a&#9;b&#10;c&#13;d"><D:href>urn:fixture:mac</D:href></D:owner></D:lockinfo>';
         await expect(req("MKCOL", "/lock-suite"), 201);
         await expect(req("PUT", "/lock-suite/file.txt", "original"), 201);
         const one = await expect(req("LOCK", "/lock-suite/file.txt", doc, { Depth: "0" }), 200);
@@ -335,6 +345,7 @@ it("WebDAV operations against isolated D1/R2", async (t) => {
         assert.equal(lock.headers.get("Timeout"), "Second-3600");
         const lockInfo = await lock.text();
         assert.match(lockInfo, /urn:fixture:mac/);
+        assert.match(lockInfo, /X:note="a&#9;b&#10;c&#13;d"/);
         assert.match(lockInfo, /<D:lockroot><D:href>\/dav\/lock-suite\/<\/D:href>/);
         const tagged = { If: "<https://davora.test/dav/lock-suite/> (" + lockToken + ")" };
         const refresh = await expect(
