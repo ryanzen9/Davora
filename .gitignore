@@ -1,14 +1,11 @@
 node_modules/
 dist/
 coverage/
-.wrangler/
+.cloudflare/
 .dev.vars*
 .env*
-worker-configuration.d.ts
 .DS_Store
 
 # Local frontend review artifacts
 .playwright-cli/
 output/playwright/
-
-.cloudflare/
