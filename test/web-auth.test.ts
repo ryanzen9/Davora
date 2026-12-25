@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { getPlatformProxy } from "wrangler";
+import { createTestEnv } from "./env.ts";
 import { Hono } from "hono";
 import app from "../src/index.ts";
 import type { AppEnv } from "../src/auth/middleware.ts";
@@ -20,7 +20,7 @@ function cookie(response: Response) {
 }
 
 it("initializes once concurrently; authenticates, changes password, revokes and expires web sessions", async (t) => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB);
     const request = (
@@ -211,7 +211,7 @@ it("initializes once concurrently; authenticates, changes password, revokes and 
 });
 
 it("0004 preserves legacy users, credentials, and resource IDs", async () => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB, 3);
     await env.DB.batch([

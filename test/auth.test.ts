@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { getPlatformProxy } from "wrangler";
+import { createTestEnv } from "./env.ts";
 import app from "../src/index.ts";
 import { davPath, normalizePath, withinScope } from "../src/auth/paths.ts";
 import { applyMigrations } from "./migrations.ts";
@@ -24,7 +24,7 @@ it("canonicalizes paths once and enforces directory boundaries", () => {
 });
 
 it("enforces authentication, isolated credentials, write and management scopes, and revocation", async (t) => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   const bindings: Bindings = { ...env, DAVORA_ADMIN_TOKEN: rootToken };
   const request = (path: string, init: RequestInit = {}) =>
     app.request("https://davora.test" + path, init, bindings);

@@ -5,9 +5,10 @@ coverage/
 .dev.vars*
 .env*
 worker-configuration.d.ts
-wrangler.production.json
 .DS_Store
 
 # Local frontend review artifacts
 .playwright-cli/
 output/playwright/
+
+.cloudflare/

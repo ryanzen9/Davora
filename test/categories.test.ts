@@ -1,7 +1,7 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { getPlatformProxy } from "wrangler";
+import { createTestEnv } from "./env.ts";
 import app from "../src/index.ts";
 import { applyMigrations } from "./migrations.ts";
 
@@ -34,7 +34,7 @@ function cookie(response: Response) {
 }
 
 it("global categories deduplicate fully authorized files, scope paths and permissions, and page by stable category-bound cursors", async () => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB);
     const req = (

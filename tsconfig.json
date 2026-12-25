@@ -4,7 +4,7 @@
     "lib": ["es2024"],
     "module": "preserve",
     "moduleResolution": "bundler",
-    "types": ["./worker-configuration.d.ts", "node"],
+    "types": ["node"],
     "strict": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
@@ -12,5 +12,5 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test"]
+  "include": ["cloudflare.config.ts", "vite.config.mts", "src", "test", ".cloudflare/types"]
 }

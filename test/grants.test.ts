@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { getPlatformProxy } from "wrangler";
+import { createTestEnv } from "./env.ts";
 import app from "../src/index.ts";
 import { applyMigrations } from "./migrations.ts";
 import { findPrincipal } from "../src/auth/credentials.ts";
@@ -14,7 +14,7 @@ const cookie = (r: Response) => {
   return v.split(";")[0];
 };
 it("global roots, shared directory grant and stable device scopes", async () => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB);
     const req = (p: string, method = "GET", data?: object, session?: string) =>

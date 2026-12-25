@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { getPlatformProxy } from "wrangler";
+import { createTestEnv } from "./env.ts";
 import app from "../src/index.ts";
 import { applyMigrations } from "./migrations.ts";
 import { Store } from "../src/dav/store.ts";
@@ -45,7 +45,7 @@ function wrapBucket(files: R2Bucket, overrides: Partial<R2Bucket>): R2Bucket {
 }
 
 it("RYA-5 multi-device state, scope and recovery", async (t) => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB);
     await env.DB.batch([
@@ -523,7 +523,7 @@ it("RYA-5 multi-device state, scope and recovery", async (t) => {
 });
 
 it("0003 upgrade backfills current resource metadata without fabricating past history", async () => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB, 2);
     await env.DB.prepare("INSERT INTO users(id,username) VALUES ('legacy','legacy')").run();

@@ -1,12 +1,12 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { getPlatformProxy } from "wrangler";
+import { createTestEnv } from "./env.ts";
 import app from "../src/index.ts";
 import { applyMigrations } from "./migrations.ts";
 import { mintSecret, secretHash } from "../src/auth/credentials.ts";
 
 it("upgrades pre-management D1/R2 data through all seven migrations and validates existing DAV and new web access", async () => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB, 3);
     const secret = mintSecret();

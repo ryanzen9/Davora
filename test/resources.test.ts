@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { getPlatformProxy } from "wrangler";
+import { createTestEnv } from "./env.ts";
 import app from "../src/index.ts";
 import { applyMigrations } from "./migrations.ts";
 const origin = "https://davora.test",
@@ -26,7 +26,7 @@ type List = {
   nextCursor: string | null;
 };
 it("unified REST and WebDAV resource operations preserve IDs, permissions, locks and change history", async () => {
-  const { env, dispose } = await getPlatformProxy<Env>({ persist: false });
+  const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB);
     const req = (
