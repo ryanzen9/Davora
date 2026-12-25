@@ -1,3 +1,5 @@
+import { useInlineDetails } from "@/hooks/use-workspace-layout";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Plus, Users, Shield, List, X, MoreHorizontal } from "lucide-react";
@@ -79,11 +81,21 @@ function AdminUsers() {
   });
   const users = query.data?.pages.flatMap((p) => p.users) ?? [];
   const [selected, setSelected] = useState<string | null>(null);
+  const wide = useInlineDetails();
   const [create, setCreate] = useState(false);
   const [status, setStatus] = useState<User | null>(null);
   const [reset, setReset] = useState<User | null>(null);
+  const details = selected && (
+    <UserDetails
+      key={selected}
+      id={selected}
+      close={() => setSelected(null)}
+      onStatus={setStatus}
+      onReset={setReset}
+    />
+  );
   return (
-    <section className="flex flex-col gap-6 min-w-0">
+    <section className="@container/workspace flex flex-col gap-4 min-w-0">
       <div className="flex flex-wrap justify-between items-end gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Users</h1>
@@ -96,7 +108,7 @@ function AdminUsers() {
           Create user
         </Button>
       </div>
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 @min-[32rem]/workspace:grid-cols-3 gap-4">
         {[
           {
             label: "Total users",
@@ -117,7 +129,7 @@ function AdminUsers() {
             pending: query.isPending,
           },
         ].map((s) => (
-          <Card key={s.label} className="workspace-panel">
+          <Card key={s.label} className="last:col-span-full @min-[32rem]/workspace:last:col-span-1">
             <CardHeader>
               <div className="flex items-center justify-between gap-2">
                 <CardDescription>{s.label}</CardDescription>
@@ -159,14 +171,18 @@ function AdminUsers() {
               </QueryNotice>
             </div>
             {users.length > 0 && (
-              <Table className="min-w-[430px]">
+              <Table className="table-fixed">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="px-4">Username</TableHead>
-                    <TableHead>Role</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="hidden lg:table-cell">Created</TableHead>
-                    <TableHead>
+                    <TableHead className="pl-4">Username</TableHead>
+                    <TableHead className="hidden @min-[32rem]/workspace:table-cell w-24">
+                      Role
+                    </TableHead>
+                    <TableHead className="w-24">Status</TableHead>
+                    <TableHead className="hidden @min-[44rem]/workspace:table-cell w-36">
+                      Created
+                    </TableHead>
+                    <TableHead className="w-16">
                       <span className="sr-only">Actions</span>
                     </TableHead>
                   </TableRow>
@@ -179,24 +195,33 @@ function AdminUsers() {
                       onClick={() => setSelected(u.id)}
                       className="h-14 cursor-pointer"
                     >
-                      <TableCell className="px-4">
+                      <TableCell className="pl-4">
                         <button
-                          className="flex items-center gap-3 text-left font-medium"
+                          className="flex w-full min-w-0 items-center gap-2 text-left font-medium"
                           onClick={() => setSelected(u.id)}
                         >
-                          <Avatar>
+                          <Avatar className="hidden @min-[22rem]/workspace:flex">
                             <AvatarFallback>{u.username.slice(0, 2).toUpperCase()}</AvatarFallback>
                           </Avatar>
-                          <span className="break-all">{u.username}</span>
+                          <span className="min-w-0">
+                            <span className="block truncate" title={u.username}>
+                              {u.username}
+                            </span>
+                            <span className="block text-xs font-normal capitalize text-muted-foreground @min-[32rem]/workspace:hidden">
+                              {u.role}
+                            </span>
+                          </span>
                         </button>
                       </TableCell>
-                      <TableCell className="capitalize">{u.role}</TableCell>
+                      <TableCell className="hidden @min-[32rem]/workspace:table-cell capitalize">
+                        {u.role}
+                      </TableCell>
                       <TableCell>
                         <Badge variant={u.disabledAt ? "outline" : "secondary"}>
                           {u.disabledAt ? "Disabled" : "Active"}
                         </Badge>
                       </TableCell>
-                      <TableCell className="hidden lg:table-cell text-muted-foreground">
+                      <TableCell className="hidden @min-[44rem]/workspace:table-cell w-36 text-muted-foreground">
                         {formatDate(u.createdAt)}
                       </TableCell>
                       <TableCell>
@@ -243,16 +268,26 @@ function AdminUsers() {
             </div>
           </CardContent>
         </Card>
-        {selected && (
-          <UserDetails
-            key={selected}
-            id={selected}
-            close={() => setSelected(null)}
-            onStatus={setStatus}
-            onReset={setReset}
-          />
-        )}
+        {wide && details}
       </div>
+      {!wide && (
+        <Sheet
+          open={!!selected}
+          onOpenChange={(open) => {
+            if (!open) setSelected(null);
+          }}
+        >
+          <SheetContent
+            side="bottom"
+            showCloseButton={false}
+            className="max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-2xl [&>[data-slot=card]]:shrink-0"
+          >
+            <SheetTitle className="sr-only">User details</SheetTitle>
+            <SheetDescription className="sr-only">Manage the selected account</SheetDescription>
+            {details}
+          </SheetContent>
+        </Sheet>
+      )}
       {create && (
         <UserForm
           close={() => setCreate(false)}
@@ -298,7 +333,7 @@ function UserDetails({
                   <AvatarFallback>{user.username.slice(0, 2).toUpperCase()}</AvatarFallback>
                 </Avatar>
                 <div className="min-w-0">
-                  <CardTitle className="truncate capitalize">{user.username}</CardTitle>
+                  <CardTitle className="break-all capitalize">{user.username}</CardTitle>
                   <CardDescription className="capitalize">
                     {user.role} · {user.disabledAt ? "Disabled" : "Active"}
                   </CardDescription>

@@ -86,9 +86,9 @@ function HealthCards({ status }: { status: SystemStatus | undefined }) {
   ];
   return (
     <>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 @min-[52rem]/workspace:grid-cols-4 gap-4">
         {metrics.map((m) => (
-          <Card key={m.label} className="workspace-panel">
+          <Card key={m.label}>
             <CardHeader>
               <div className="flex justify-between items-center gap-2">
                 <CardDescription>{m.label}</CardDescription>
@@ -96,7 +96,7 @@ function HealthCards({ status }: { status: SystemStatus | undefined }) {
               </div>
             </CardHeader>
             <CardContent>
-              <p className="text-xl md:text-2xl font-semibold tracking-tight tabular-nums break-words">
+              <p className="text-lg @min-[22rem]/workspace:text-xl @min-[30rem]/workspace:text-2xl font-semibold tracking-tight tabular-nums break-words">
                 {m.value}
               </p>
               <p className="text-xs text-muted-foreground mt-1">{m.detail}</p>
@@ -192,9 +192,9 @@ function HealthCards({ status }: { status: SystemStatus | undefined }) {
 function HealthSkeletons() {
   return (
     <div role="status" aria-label="Loading system health" className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 @min-[52rem]/workspace:grid-cols-4 gap-4">
         {Array.from({ length: 4 }, (_, i) => (
-          <Card key={i} className="workspace-panel">
+          <Card key={i}>
             <CardHeader>
               <Skeleton className="h-4 w-24" />
             </CardHeader>
@@ -240,7 +240,7 @@ function SystemWorkspace({ sessionId }: { sessionId: string }) {
   const refreshing = health.isFetching || audit.isFetching;
   const page = audit.data;
   return (
-    <section className="flex flex-col gap-6 min-w-0">
+    <section className="@container/workspace flex flex-col gap-4 min-w-0">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">System</h1>
@@ -292,7 +292,7 @@ function SystemWorkspace({ sessionId }: { sessionId: string }) {
               />
             </div>
           ) : (
-            <Table className="min-w-[640px]" aria-label="Audit events">
+            <Table className="audit-table" aria-label="Audit events">
               <TableHeader>
                 <TableRow>
                   <TableHead className="px-4">Time (UTC)</TableHead>
@@ -316,17 +316,28 @@ function SystemWorkspace({ sessionId }: { sessionId: string }) {
                 ) : page?.events.length ? (
                   page.events.map((event) => (
                     <TableRow key={event.id} className="h-12">
-                      <TableCell className="px-4 text-muted-foreground" title={event.createdAt}>
+                      <TableCell
+                        data-label="Time (UTC)"
+                        className="px-4 text-muted-foreground"
+                        title={event.createdAt}
+                      >
                         {formatDateTime(event.createdAt)}
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label="Actor ID">
                         <Id value={event.actorId} />
                       </TableCell>
-                      <TableCell>
-                        <Badge variant="secondary">{event.kind}</Badge>
+                      <TableCell data-label="Event">
+                        <Badge
+                          className="h-auto min-h-5 max-w-full whitespace-normal break-all"
+                          variant="secondary"
+                        >
+                          {event.kind}
+                        </Badge>
                       </TableCell>
-                      <TableCell className="capitalize">{event.subjectType}</TableCell>
-                      <TableCell>
+                      <TableCell data-label="Object" className="capitalize">
+                        {event.subjectType}
+                      </TableCell>
+                      <TableCell data-label="Subject ID">
                         <Id value={event.subjectId} />
                         {event.subjectUserId && event.subjectUserId !== event.subjectId && (
                           <p
@@ -349,7 +360,7 @@ function SystemWorkspace({ sessionId }: { sessionId: string }) {
               </TableBody>
             </Table>
           )}
-          <div className="flex items-center justify-between border-t px-4 pt-4 text-sm text-muted-foreground gap-3">
+          <div className="flex flex-wrap items-center justify-between border-t px-4 pt-4 text-sm text-muted-foreground gap-3">
             <span>
               Page {cursors.length}
               {page && !audit.isError ? ` · ${page.events.length} events` : ""}

@@ -1,3 +1,4 @@
+import { useExpandedSidebar } from "@/hooks/use-workspace-layout";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
   Activity,
@@ -51,8 +52,14 @@ const AccountDialog = lazy(() =>
 import { toast } from "sonner";
 
 export function Workspace() {
+  const expanded = useExpandedSidebar();
+  const [preferences, setPreferences] = useState<{ desktop?: boolean; tablet?: boolean }>({});
+  const mode = expanded ? "desktop" : "tablet";
   return (
     <SidebarProvider
+      open={preferences[mode] ?? expanded}
+      onOpenChange={(open) => setPreferences((prev) => ({ ...prev, [mode]: open }))}
+      className="p-4 lg:p-6"
       style={{ "--sidebar-width": "14rem", "--sidebar-width-icon": "4rem" } as CSSProperties}
     >
       <WorkspaceContent />
@@ -86,12 +93,21 @@ function WorkspaceContent() {
   ];
   return (
     <>
-      <Sidebar variant="floating" collapsible="icon">
-        <SidebarHeader className="px-3 pt-4 pb-5">
+      <Sidebar
+        variant="floating"
+        collapsible="icon"
+        className="inset-y-4 h-auto data-[side=left]:left-4 lg:inset-y-6 lg:data-[side=left]:left-6"
+      >
+        <SidebarHeader className="px-3 pt-4 pb-4 group-data-[collapsible=icon]:px-2">
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton size="lg" asChild>
-                <Link to="/files" search={{}} onClick={() => setOpenMobile(false)}>
+                <Link
+                  aria-label="Davora"
+                  to="/files"
+                  search={{}}
+                  onClick={() => setOpenMobile(false)}
+                >
                   <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground">
                     <Cloud className="size-5" />
                   </span>
@@ -116,9 +132,14 @@ function WorkspaceContent() {
                       asChild
                       isActive={pathname === n.to || pathname.startsWith(n.to + "/")}
                       tooltip={n.label}
-                      className="h-10"
+                      className="h-10 [&>svg:first-child]:size-5!"
                     >
-                      <Link to={n.to} search={{}} onClick={() => setOpenMobile(false)}>
+                      <Link
+                        aria-label={n.label}
+                        to={n.to}
+                        search={{}}
+                        onClick={() => setOpenMobile(false)}
+                      >
                         <n.icon />
                         <span>{n.label}</span>
                         {pathname === n.to && <ChevronRight className="ml-auto" />}
@@ -129,7 +150,7 @@ function WorkspaceContent() {
             </SidebarMenu>
           </SidebarGroup>
         </SidebarContent>
-        <SidebarFooter className="gap-4 p-3">
+        <SidebarFooter className="gap-4 p-3 group-data-[collapsible=icon]:px-2">
           <section
             className="group-data-[collapsible=icon]:hidden rounded-xl bg-muted/50 p-3"
             aria-label="Your storage usage"
@@ -138,7 +159,7 @@ function WorkspaceContent() {
               <HardDrive className="size-4" />
               Storage
             </div>
-            <p className="mt-2 text-sm font-semibold tabular-nums">
+            <div className="mt-2 text-sm font-semibold tabular-nums">
               {usageQuery.isPending ? (
                 <Skeleton className="h-4 w-24" />
               ) : usageQuery.isError || !used ? (
@@ -151,7 +172,7 @@ function WorkspaceContent() {
                   </span>
                 </>
               )}
-            </p>
+            </div>
             {used && !usageQuery.isError && used.quotaBytes !== null && (
               <Progress
                 className="mt-2 h-1.5"
@@ -163,7 +184,11 @@ function WorkspaceContent() {
             <SidebarMenuItem>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <SidebarMenuButton size="lg" tooltip="Account">
+                  <SidebarMenuButton
+                    size="lg"
+                    tooltip="Account"
+                    aria-label={`Account: ${session.username}`}
+                  >
                     <Avatar className="size-8">
                       <AvatarFallback className="font-semibold">
                         {session.username.slice(0, 2).toUpperCase()}
@@ -219,8 +244,8 @@ function WorkspaceContent() {
           </SidebarMenu>
         </SidebarFooter>
       </Sidebar>
-      <main className="flex min-w-0 flex-1 flex-col gap-5 p-4 md:pl-2 md:pr-6 md:py-5">
-        <header className="flex items-center justify-between gap-4 h-10">
+      <main className="flex min-w-0 flex-1 flex-col gap-4 md:pl-4">
+        <header className="flex items-center justify-between gap-4 min-h-10">
           <div className="flex items-center gap-3 min-w-0">
             <SidebarTrigger />
             <span className="text-sm text-muted-foreground hidden sm:inline">Workspace</span>

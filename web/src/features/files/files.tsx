@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useInlineDetails } from "@/hooks/use-workspace-layout";
+import { useState, useRef, useMemo, useCallback } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
@@ -169,23 +170,12 @@ function ActionMenus({ actions, label }: { actions: Action[]; label: string }) {
     </DropdownMenu>
   );
 }
-function useWide() {
-  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1200px)").matches);
-  useEffect(() => {
-    const m = window.matchMedia("(min-width: 1200px)");
-    const fn = () => setWide(m.matches);
-    m.addEventListener("change", fn);
-    return () => m.removeEventListener("change", fn);
-  }, []);
-  return wide;
-}
-
 export function FilesPage() {
   const { session } = useSession();
   const queryClient = useQueryClient();
   const search = useSearch({ from: "/files" }),
     navigate = useNavigate(),
-    wide = useWide();
+    wide = useInlineDetails();
   const category = search.category ?? null;
   const folderId = category || !search.folder || search.folder === "all" ? null : search.folder;
   const [sort, setSort] = useState<Sort>("name"),
@@ -374,7 +364,9 @@ export function FilesPage() {
                 <Icon className="size-4" />
               </span>
               <span className="min-w-0 flex flex-col gap-0.5">
-                <span className="truncate font-medium">{r.name}</span>
+                <span className="truncate group-data-[state=selected]/row:font-medium">
+                  {r.name}
+                </span>
                 {category && (
                   <span className="truncate text-xs text-muted-foreground">{r.path}</span>
                 )}
@@ -457,7 +449,7 @@ export function FilesPage() {
     )
   );
   return (
-    <section className="flex flex-col gap-6 min-w-0">
+    <section className="@container/workspace flex flex-col gap-4 min-w-0">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Files</h1>
@@ -498,7 +490,7 @@ export function FilesPage() {
         />
       </div>
       <div
-        className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4"
+        className="grid grid-cols-2 gap-4 @min-[52rem]/workspace:grid-cols-4"
         aria-label="File categories across all accessible folders"
       >
         {categories.map((c) => (
@@ -507,12 +499,12 @@ export function FilesPage() {
             aria-pressed={category === c.id}
             disabled={busy}
             title="Browse all files you can access in this category"
-            className="min-w-0 text-left rounded-2xl focus-visible:outline"
+            className="min-w-0 text-left rounded-xl focus-visible:outline"
             onClick={() => (category === c.id ? go(null) : go(null, c.id))}
           >
             <Card
               className={cn(
-                "workspace-panel category-tile h-full",
+                "category-tile h-full",
                 category === c.id ? "ring-2 ring-foreground" : "hover:bg-accent/50",
               )}
             >
@@ -548,7 +540,7 @@ export function FilesPage() {
           <CardHeader className="gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <CardTitle className="text-lg">
+                <CardTitle>
                   {category
                     ? categories.find((c) => c.id === category)?.label
                     : (location?.name ?? "All directories")}
@@ -737,7 +729,7 @@ export function FilesPage() {
                 )}
               </Empty>
             ) : (
-              <Table className="sm:min-w-[570px]">
+              <Table className="@min-[36rem]/workspace:min-w-[570px]">
                 <TableHeader>
                   {table.getHeaderGroups().map((g) => (
                     <TableRow key={g.id}>
@@ -746,7 +738,7 @@ export function FilesPage() {
                           key={h.id}
                           className={cn(
                             "h-10 px-2 sm:px-4 text-xs font-medium text-muted-foreground",
-                            (i === 1 || i === 3) && "hidden sm:table-cell",
+                            (i === 1 || i === 3) && "hidden @min-[36rem]/workspace:table-cell",
                             i === 0 ? "w-[46%]" : "",
                           )}
                         >
@@ -764,14 +756,14 @@ export function FilesPage() {
                           data-state={selectedId === row.id ? "selected" : undefined}
                           onClick={() => setSelectedId(row.id)}
                           onDoubleClick={() => navigateFolder(row.original)}
-                          className="cursor-pointer h-12"
+                          className="group/row cursor-pointer h-12"
                         >
                           {row.getVisibleCells().map((cell, i) => (
                             <TableCell
                               key={cell.id}
                               className={cn(
-                                "px-2 sm:px-4 py-1.5",
-                                (i === 1 || i === 3) && "hidden sm:table-cell",
+                                "px-2 sm:px-4 py-0",
+                                (i === 1 || i === 3) && "hidden @min-[36rem]/workspace:table-cell",
                                 i === 0 ? "max-w-[150px] sm:max-w-[280px]" : "",
                               )}
                             >
