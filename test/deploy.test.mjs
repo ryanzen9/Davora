@@ -112,3 +112,19 @@ test("failed or pending migrations block publication", () => {
   assert.deepEqual(calls, ["apply", "list"]);
   assert.equal(count, 1);
 });
+
+test("interactive login must be explicitly enabled and match the account", () => {
+  const local = { ...env, CLOUDFLARE_API_TOKEN: "", DAVORA_USE_CF_LOGIN: "1" };
+  const login = {
+    authenticated: true,
+    tokenValid: true,
+    accounts: [{ id: env.CLOUDFLARE_ACCOUNT_ID }],
+  };
+  assert.equal(
+    target(local, fake({ "auth whoami --json": login })).account,
+    env.CLOUDFLARE_ACCOUNT_ID,
+  );
+  assert.throws(() => target(local, () => ({ ...login, accounts: [] })), /requested account/);
+  assert.throws(() => target(local, () => ({ ...login, tokenValid: false })), /requested account/);
+  assert.throws(() => target({ ...env, DAVORA_ACCESS_ID: "incomplete" }), /both Access/);
+});

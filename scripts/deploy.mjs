@@ -17,7 +17,7 @@ function uuid(id) {
   return id;
 }
 
-export function target(env) {
+export function target(env, run = cf) {
   const {
     DAVORA_WORKER: worker,
     DAVORA_ORIGIN: origin,
@@ -27,8 +27,20 @@ export function target(env) {
   const db = env.DAVORA_DB_NAME || worker,
     bucket = env.DAVORA_BUCKET || worker + "-files";
   check(
-    /^[a-f0-9]{32}$/i.test(account || "") && env.CLOUDFLARE_API_TOKEN,
+    /^[a-f0-9]{32}$/i.test(account || "") &&
+      (env.CLOUDFLARE_API_TOKEN || env.DAVORA_USE_CF_LOGIN === "1"),
     "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN",
+  );
+  if (!env.CLOUDFLARE_API_TOKEN) {
+    const login = run("auth", "whoami", "--json");
+    check(
+      login.authenticated && login.tokenValid && login.accounts.some((a) => a.id === account),
+      "cf login cannot access the requested account",
+    );
+  }
+  check(
+    Boolean(env.DAVORA_ACCESS_ID) === Boolean(env.DAVORA_ACCESS_SECRET),
+    "Supply both Access credentials",
   );
   check(
     worker && [worker, db, bucket].every((n) => /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(n)),
@@ -141,13 +153,19 @@ export function publish(
 }
 
 async function verify(origin) {
+  const access = process.env.DAVORA_ACCESS_ID
+    ? {
+        "CF-Access-Client-Id": process.env.DAVORA_ACCESS_ID,
+        "CF-Access-Client-Secret": process.env.DAVORA_ACCESS_SECRET,
+      }
+    : {};
   for (const path of ["/ping", "/api/v1/setup/status", "/"]) {
     for (let attempt = 1; ; attempt++) {
       try {
         const response = await fetch(origin + path, {
           redirect: "error",
           signal: AbortSignal.timeout(8000),
-          headers: { Accept: path === "/" ? "text/html" : "*/*" },
+          headers: { ...access, Accept: path === "/" ? "text/html" : "*/*" },
         });
         const body = await response.text();
         check(
