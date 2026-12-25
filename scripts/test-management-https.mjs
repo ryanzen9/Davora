@@ -243,6 +243,51 @@ try {
     checked(await call("GET", "/dav/Docs/test.txt", { basic }), 200, "DAV sees REST upload").body,
     "original",
   );
+  const options = checked(await call("OPTIONS", "/dav/", { basic }), 200, "DAV capability");
+  assert.equal(options.headers.dav, "1, 2");
+  const lockBody =
+    '<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype><D:owner><D:href>urn:fixture:finder</D:href></D:owner></D:lockinfo>';
+  const lock = checked(
+    await call("LOCK", "/dav/Docs/test.txt", {
+      basic,
+      data: lockBody,
+      headers: { "Content-Type": "application/xml", Depth: "0", Timeout: "Second-60" },
+    }),
+    200,
+    "create native-style file lock",
+  );
+  const token = lock.headers["lock-token"];
+  assert.ok(token);
+  assert.match(lock.body, /urn:fixture:finder/);
+  checked(
+    await call("PUT", api + "/resources/" + file.id + "/content", {
+      session: own,
+      data: "blocked",
+      headers: { "If-Match": file.etag },
+    }),
+    423,
+    "web cannot bypass DAV device lock",
+  );
+  checked(await call("DELETE", "/dav/Docs/test.txt", { basic }), 423, "DAV must submit token");
+  const renewed = checked(
+    await call("LOCK", "/dav/Docs/test.txt", {
+      basic,
+      headers: { If: "(" + token + ")", Timeout: "Second-90" },
+    }),
+    200,
+    "refresh lock",
+  );
+  assert.equal(renewed.headers["lock-token"], undefined);
+  checked(
+    await call("UNLOCK", "/dav/Docs/test.txt", { basic, headers: { "Lock-Token": token } }),
+    204,
+    "unlock",
+  );
+  assert.equal(
+    checked(await call("GET", "/dav/Docs/test.txt", { basic }), 200, "locked content preserved")
+      .body,
+    "original",
+  );
   checked(await call("PUT", "/dav/Docs/from-dav.txt", { basic, data: "DAV" }), 201, "DAV upload");
   assert.ok(
     checked(
@@ -398,7 +443,7 @@ try {
   checked(await call("POST", api + "/auth/logout", { session: own }), 204, "logout");
   checked(await call("GET", api + "/auth/me", { session: own }), 401, "revoked web session");
   console.log(
-    "PASS: six migrations; real HTTPS setup, roles, REST/DAV CRUD, grants, ETags, partial-write protection, quota, audit and revocation.",
+    "PASS: seven migrations; real HTTPS setup, roles, REST/DAV CRUD, Class 2 locking, grants, ETags, partial-write protection, quota, audit and revocation.",
   );
 } catch (error) {
   console.error("Local HTTPS verification failed", error.message);

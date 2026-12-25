@@ -5,7 +5,10 @@ export type Name = { uri: string; local: string };
 export type Element = Name & {
   children: Element[];
   text: string;
-  attrs: { uri: string; local: string; value: string }[];
+  attrs: { uri: string; local: string; value: string; qname: string }[];
+  qname: string;
+  namespaces: [string, string][];
+  content: (string | Element)[];
 };
 export const DAV = "DAV:";
 export const xmlEscape = (value: string) =>
@@ -26,6 +29,28 @@ export const tag = (name: Name, contents = "") => {
   if (!name.uri) return `<${name.local} xmlns="">${contents}</${name.local}>`;
   return `<P:${name.local} xmlns:P="${xmlEscape(name.uri)}">${contents}</P:${name.local}>`;
 };
+
+// Serialize only elements produced by the namespace-aware, bounded parser.
+// Preserve child/text order and in-scope namespaces (including those used by
+// QName-valued attributes). Never interpolate raw request XML.
+export function serializeElement(element: Element, inherited?: Map<string, string>): string {
+  const declarations = element.namespaces
+    .filter(
+      ([prefix, uri]) => prefix !== "xml" && prefix !== "xmlns" && inherited?.get(prefix) !== uri,
+    )
+    .map(([prefix, uri]) => ` xmlns${prefix ? ":" + prefix : ""}="${xmlEscape(uri)}"`)
+    .join("");
+  const attributes = element.attrs
+    .map((attribute) => ` ${attribute.qname}="${xmlEscape(attribute.value)}"`)
+    .join("");
+  const currentNamespaces = new Map(element.namespaces);
+  const content = element.content
+    .map((part) =>
+      typeof part === "string" ? xmlEscape(part) : serializeElement(part, currentNamespaces),
+    )
+    .join("");
+  return `<${element.qname}${declarations}${attributes}>${content}</${element.qname}>`;
+}
 
 export async function readBounded(request: Request, max: number): Promise<Uint8Array<ArrayBuffer>> {
   if (Number(request.headers.get("Content-Length") ?? 0) > max)
@@ -77,21 +102,44 @@ export async function parseXml(request: Request) {
     });
     parser.on("opentag", (node) => {
       if (++count > 256 || stack.length >= 16) throw new Error("XML complexity exceeded");
+      const parent = stack[stack.length - 1];
+      const namespaces = new Map(parent?.namespaces ?? [["", ""]]);
+      for (const a of Object.values(node.attributes)) {
+        if (a.uri === "http://www.w3.org/2000/xmlns/")
+          namespaces.set(a.name === "xmlns" ? "" : a.local, a.value);
+      }
       const element: Element = {
+        qname: node.name,
+        namespaces: [...namespaces],
+        content: [],
         uri: node.uri,
         local: node.local,
         children: [],
         text: "",
         attrs: Object.values(node.attributes)
           .filter((a) => a.uri !== "http://www.w3.org/2000/xmlns/")
-          .map((a) => ({ uri: a.uri, local: a.local, value: a.value })),
+          .map((a) => ({ uri: a.uri, local: a.local, value: a.value, qname: a.name })),
       };
-      if (stack.length) stack[stack.length - 1].children.push(element);
-      else root = element;
+      // Language and whitespace handling can be inherited from the request wrapper.
+      for (const inherited of parent?.attrs ?? []) {
+        if (
+          inherited.uri === "http://www.w3.org/XML/1998/namespace" &&
+          ["lang", "space"].includes(inherited.local) &&
+          !element.attrs.some((a) => sameName(a, inherited))
+        )
+          element.attrs.push(inherited);
+      }
+      if (parent) {
+        parent.children.push(element);
+        parent.content.push(element);
+      } else root = element;
       stack.push(element);
     });
     const append = (value: string) => {
-      if (stack.length) stack[stack.length - 1].text += value;
+      if (stack.length) {
+        stack[stack.length - 1].text += value;
+        stack[stack.length - 1].content.push(value);
+      }
     };
     parser.on("text", append);
     parser.on("cdata", append);
