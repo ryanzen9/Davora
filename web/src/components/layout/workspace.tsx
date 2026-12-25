@@ -123,7 +123,7 @@ function WorkspaceContent() {
         <SidebarContent>
           <SidebarGroup>
             <SidebarGroupLabel>Workspace</SidebarGroupLabel>
-            <SidebarMenu>
+            <SidebarMenu className="gap-2 group-data-[collapsible=icon]:items-center">
               {nav
                 .filter((n) => n.show)
                 .map((n) => (
@@ -131,8 +131,7 @@ function WorkspaceContent() {
                     <SidebarMenuButton
                       asChild
                       isActive={pathname === n.to || pathname.startsWith(n.to + "/")}
-                      tooltip={n.label}
-                      className="h-10 [&>svg:first-child]:size-5!"
+                      className="h-10 rounded-lg transition-colors duration-150 data-[active=false]:hover:bg-sidebar-accent/60 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-0 [&>svg:first-child]:size-5!"
                     >
                       <Link
                         aria-label={n.label}
@@ -141,7 +140,9 @@ function WorkspaceContent() {
                         onClick={() => setOpenMobile(false)}
                       >
                         <n.icon />
-                        <span>{n.label}</span>
+                        <span className="group-data-[collapsible=icon]:group-hover/menu-button:block! group-data-[collapsible=icon]:group-focus-visible/menu-button:block! group-data-[collapsible=icon]:w-11 group-data-[collapsible=icon]:text-center group-data-[collapsible=icon]:text-[11px] group-data-[collapsible=icon]:leading-3">
+                          {n.label}
+                        </span>
                         {pathname === n.to && <ChevronRight className="ml-auto" />}
                       </Link>
                     </SidebarMenuButton>
