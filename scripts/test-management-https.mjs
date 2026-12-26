@@ -105,6 +105,13 @@ try {
     assert.match(page.headers["content-type"], /text\/html/);
     assert.match(page.body, /id="root"/);
   }
+  const pdfWorker = checked(
+    await call("GET", "/pdfjs/pdf.worker.min.mjs"),
+    200,
+    "local PDF worker asset",
+  );
+  assert.match(pdfWorker.headers["content-type"], /javascript/);
+  assert.ok(String(pdfWorker.body).length > 1000);
   const unknown = await call("GET", api + "/not-a-route", {
     headers: { Accept: "text/html", "Sec-Fetch-Mode": "navigate" },
   });
@@ -350,6 +357,12 @@ try {
     200,
     "granted read",
   );
+  const unsupportedPreview = checked(
+    await call("GET", api + "/resources/" + file.id + "/content?preview=1", { session: visitor }),
+    415,
+    "preview rejects unverified text media",
+  );
+  assert.equal(unsupportedPreview.body.code, "preview_unsupported");
   checked(
     await call("POST", api + "/resources", {
       session: visitor,

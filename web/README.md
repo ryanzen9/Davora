@@ -22,6 +22,8 @@ No browser storage holds credentials, tokens or file data. HttpOnly/Secure/SameS
 
 Routes `/`, `/files`, `/users`, `/system` are served as SPA navigation; `/api`, `/api/*`, `/dav`, `/dav/*`, `/ping` are Worker-first. See the [deployment guide](../docs/deployment.en.md) for CLI and CI migrations.
 
+The read-only file preview lives under `src/features/files/preview/`. PDF.js and Markdown renderer chunks are lazy-loaded only when those viewers are opened; PDF.js worker, CMaps, standard fonts and WASM assets are copied to `dist/pdfjs/` during `web:build`. Preview requests to `/api/v1/resources/{id}/content?preview=1` are signature-verified by the Worker for safe media types; text and Markdown use bounded Range reads without trusting declared MIME types. See [usage](../docs/usage.md) for format limits, keyboard shortcuts and tested browser behavior.
+
 ## Verify
 
 ```sh

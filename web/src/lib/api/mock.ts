@@ -91,6 +91,16 @@ export function createMockState(): MockState {
       day(24),
     ),
     item("readme", "r-ryan", "README.md", "/ryan/README.md", "text/markdown", 4096, day(24)),
+    item("notes", "docs", "Notes.txt", "/ryan/Documents/Notes.txt", "text/plain", 512, day(24)),
+    item(
+      "recording",
+      "projects",
+      "Ambient take.mp3",
+      "/ryan/Projects/Ambient take.mp3",
+      "audio/mpeg",
+      3 * MiB,
+      day(23),
+    ),
     item(
       "walkthrough",
       "r-ryan",

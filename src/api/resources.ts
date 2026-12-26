@@ -230,6 +230,9 @@ async function operation(
     });
     ctx.set("resourcePath", path);
     ctx.set("operationGuard", guard);
+    if (c.get("previewRequested")) ctx.set("previewRequested", true);
+    const previewEtag = c.get("previewEtag");
+    if (previewEtag !== undefined) ctx.set("previewEtag", previewEtag);
     return handleDav(ctx);
   });
   const init: RequestInit & { duplex?: "half" } = { method, headers };
@@ -477,6 +480,13 @@ resources.post("/resources/upload", async (c) => {
 resources.get("/resources/:id/content", async (c) => {
   const target = await resolve(c, c.req.param("id"));
   if (!target) return notFound(c);
+  if (c.req.query("preview") === "1") {
+    const pinnedEtag = c.req.query("etag");
+    if (pinnedEtag !== undefined && (!pinnedEtag || pinnedEtag.length > 256))
+      return c.json({ error: "Invalid preview version" }, 400);
+    c.set("previewRequested", true);
+    if (pinnedEtag !== undefined) c.set("previewEtag", pinnedEtag);
+  }
   return operation(c, "GET", target.resource.path, target, accessGuard(c, target));
 });
 resources.put("/resources/:id/content", async (c) => {

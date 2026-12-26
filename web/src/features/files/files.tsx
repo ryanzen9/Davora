@@ -1,5 +1,5 @@
 import { useInlineDetails } from "@/hooks/use-workspace-layout";
-import { useState, useRef, useMemo, useCallback } from "react";
+import { useState, useRef, useMemo, useCallback, useEffect } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
@@ -11,6 +11,7 @@ import {
   ChevronsUpDown,
   Copy,
   Download,
+  Eye,
   File,
   FileText,
   Film,
@@ -119,6 +120,8 @@ import {
   resourceQueryKey,
 } from "./files-api";
 import { DestinationPicker } from "./destination-picker";
+import { PreviewDialog } from "./preview/PreviewDialog";
+import { shouldIgnoreListSpaceShortcut } from "./preview/shortcuts";
 import { cn } from "cn";
 const categories: { id: Category; label: string; icon: LucideIcon }[] = [
   { id: "images", label: "Images", icon: Image },
@@ -137,31 +140,48 @@ const typeName = (r: Resource) =>
 type Action = {
   label: string;
   icon: LucideIcon;
-  run: () => void;
+  run: (trigger?: HTMLElement | null) => void;
   disabled?: boolean;
   destructive?: boolean;
 };
-function ActionMenus({ actions, label }: { actions: Action[]; label: string }) {
+function ActionMenus({
+  actions,
+  label,
+  triggerId,
+}: {
+  actions: Action[];
+  label: string;
+  triggerId?: string;
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={triggerRef}
           variant="ghost"
           size="icon"
           aria-label={`Actions for ${label}`}
+          data-file-actions={triggerId}
           onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
         >
           <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-44">
+      <DropdownMenuContent
+        align="end"
+        className="min-w-44"
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
         <DropdownMenuGroup>
           {actions.map((a) => (
             <DropdownMenuItem
               key={a.label}
               disabled={a.disabled}
               variant={a.destructive ? "destructive" : "default"}
-              onSelect={a.run}
+              onSelect={() => a.run(triggerRef.current)}
             >
               <a.icon />
               {a.label}
@@ -190,6 +210,12 @@ export function FilesPage() {
   const cursors = paging.key === pagingKey ? paging.cursors : [undefined];
   const cursor = cursors.at(-1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{
+    id: string;
+    files: Resource[];
+    trigger: Element | null;
+  } | null>(null);
+  const listFocusRef = useRef<HTMLDivElement>(null);
   const [edit, setEdit] = useState<
     { kind: "new"; parentId: string } | { kind: "rename"; resource: Resource } | null
   >(null);
@@ -220,6 +246,61 @@ export function FilesPage() {
   });
   const items = useMemo(() => page?.items ?? [], [page?.items]);
   const selectedRow = query.isError ? undefined : items.find((r) => r.id === selectedId);
+  const openPreview = useCallback(
+    (resource: Resource, trigger?: Element | null) => {
+      if (resource.kind !== "file") return;
+      const files = items.filter((item) => item.kind === "file");
+      if (!files.some((item) => item.id === resource.id)) return;
+      const active =
+        trigger ?? (document.activeElement instanceof Element ? document.activeElement : null);
+      setPreview({ id: resource.id, files, trigger: active });
+    },
+    [items],
+  );
+  const closePreview = useCallback(() => {
+    const closing = preview;
+    setPreview(null);
+    requestAnimationFrame(() => {
+      const trigger = closing?.trigger;
+      if (
+        trigger &&
+        trigger.isConnected &&
+        trigger instanceof HTMLElement &&
+        trigger !== document.body
+      ) {
+        trigger.focus();
+        return;
+      }
+      const byId = closing ? document.querySelector(`[data-file-name="${closing.id}"]`) : null;
+      if (byId instanceof HTMLElement) {
+        byId.focus();
+        return;
+      }
+      const first = document.querySelector("[data-file-name]");
+      if (first instanceof HTMLElement) {
+        first.focus();
+        return;
+      }
+      listFocusRef.current?.focus();
+    });
+  }, [preview]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space" && event.key !== " ") return;
+      if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey)
+        return;
+      if (preview || edit || deleting || relocate || replacement || busy) return;
+      if (!selectedRow || selectedRow.kind !== "file") return;
+      if (shouldIgnoreListSpaceShortcut(event.target)) return;
+      event.preventDefault();
+      openPreview(
+        selectedRow,
+        document.activeElement instanceof Element ? document.activeElement : null,
+      );
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy, deleting, edit, openPreview, preview, relocate, replacement, selectedRow]);
   const detailQuery = useQuery({
     queryKey: [...resourceQueryKey(session.id), "detail", selectedRow?.id],
     queryFn: ({ signal }) => getFile(selectedRow!.id, signal),
@@ -288,6 +369,11 @@ export function FilesPage() {
       { label: "Details", icon: Info, run: () => setSelectedId(r.id) },
       ...(r.kind === "file"
         ? [
+            {
+              label: "Preview",
+              icon: Eye,
+              run: (trigger?: HTMLElement | null) => openPreview(r, trigger ?? null),
+            },
             { label: "Download", icon: Download, run: () => downloadFile(r) },
             {
               label: "Replace file…",
@@ -344,7 +430,7 @@ export function FilesPage() {
         },
       },
     ],
-    [busy, category, go, navigateFolder, writable],
+    [busy, category, go, navigateFolder, openPreview, writable],
   );
   const columns = useMemo<ColumnDef<Resource>[]>(
     () => [
@@ -357,10 +443,13 @@ export function FilesPage() {
           return (
             <button
               type="button"
+              data-file-name={r.id}
               onClick={(e) => {
                 e.stopPropagation();
-                navigateFolder(r);
+                if (r.kind === "directory") navigateFolder(r);
+                else openPreview(r, e.currentTarget);
               }}
+              onDoubleClick={(e) => e.stopPropagation()}
               className="flex w-full min-w-0 items-center gap-3 text-left"
             >
               <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-foreground">
@@ -406,12 +495,16 @@ export function FilesPage() {
         header: () => <span className="sr-only">Actions</span>,
         cell: ({ row }) => (
           <div className="flex justify-end">
-            <ActionMenus actions={actions(row.original)} label={row.original.name} />
+            <ActionMenus
+              actions={actions(row.original)}
+              label={row.original.name}
+              triggerId={row.original.id}
+            />
           </div>
         ),
       },
     ],
-    [category, navigateFolder, actions],
+    [category, navigateFolder, actions, openPreview],
   );
   const table = useReactTable({
     data: items,
@@ -532,7 +625,7 @@ export function FilesPage() {
           wide && selectedRow ? "grid-cols-[minmax(0,1fr)_20rem]" : "grid-cols-1",
         )}
       >
-        <Card className="workspace-panel min-w-0 gap-3">
+        <Card ref={listFocusRef} tabIndex={-1} className="workspace-panel min-w-0 gap-3">
           <CardHeader className="gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -751,7 +844,10 @@ export function FilesPage() {
                         <TableRow
                           data-state={selectedId === row.id ? "selected" : undefined}
                           onClick={() => setSelectedId(row.id)}
-                          onDoubleClick={() => navigateFolder(row.original)}
+                          onDoubleClick={() => {
+                            if (row.original.kind === "directory") navigateFolder(row.original);
+                            else openPreview(row.original);
+                          }}
                           className="group/row cursor-pointer h-12"
                         >
                           {row.getVisibleCells().map((cell, i) => (
@@ -768,14 +864,17 @@ export function FilesPage() {
                           ))}
                         </TableRow>
                       </ContextMenuTrigger>
-                      <ContextMenuContent>
+                      <ContextMenuContent
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                      >
                         <ContextMenuGroup>
                           {actions(row.original).map((a) => (
                             <ContextMenuItem
                               key={a.label}
                               disabled={a.disabled}
                               variant={a.destructive ? "destructive" : "default"}
-                              onSelect={a.run}
+                              onSelect={() => a.run(null)}
                             >
                               <a.icon />
                               {a.label}
@@ -1090,6 +1189,9 @@ export function FilesPage() {
           </form>
         </DialogContent>
       </Dialog>
+      {preview && (
+        <PreviewDialog initialId={preview.id} files={preview.files} onClose={closePreview} />
+      )}
     </section>
   );
 }
@@ -1142,15 +1244,22 @@ function ResourceDetails({
         <div className="flex flex-wrap gap-2">
           {actions
             .filter((a) =>
-              ["Download", "Rename", "Open folder", "Open containing folder"].includes(a.label),
+              ["Preview", "Download", "Rename", "Open folder", "Open containing folder"].includes(
+                a.label,
+              ),
             )
             .map((a) => (
-              <Button key={a.label} variant="outline" disabled={a.disabled} onClick={a.run}>
+              <Button
+                key={a.label}
+                variant="outline"
+                disabled={a.disabled}
+                onClick={() => a.run(null)}
+              >
                 <a.icon data-icon="inline-start" />
                 {a.label}
               </Button>
             ))}
-          <ActionMenus actions={actions} label={r.name} />
+          <ActionMenus actions={actions} label={r.name} triggerId={r.id} />
         </div>
       </CardContent>
     </>

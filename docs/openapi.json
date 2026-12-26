@@ -2321,6 +2321,25 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "When \"1\", serve signature-verified safe media with an accurate MIME type and inline disposition for read-only preview. Conflicting or active types return 415 and files over preview limits return 413. Default downloads and WebDAV remain attachments.",
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            }
+          },
+          {
+            "name": "etag",
+            "in": "query",
+            "description": "Optional quoted resource ETag to pin a preview response (used by native media and PDF range requests). Mismatched versions return 412 before type or size checks.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
           }
         ]
       },

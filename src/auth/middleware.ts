@@ -18,6 +18,8 @@ export type AppEnv = {
     administrator: Administrator;
     webPrincipal: WebPrincipal;
     operationGuard?: AccessGuard;
+    previewRequested?: boolean;
+    previewEtag?: string;
   };
 };
 type AppContext = Context<AppEnv>;

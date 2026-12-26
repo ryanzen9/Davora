@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import type { AppEnv } from "../auth/middleware.ts";
+import { detectPreview, previewLimit, readPreviewHead, type PreviewInfo } from "../api/preview.ts";
 import { credentialGuard } from "../auth/resource-access.ts";
 import { destinationPath, withinScope } from "../auth/paths.ts";
 import {
@@ -434,8 +435,29 @@ function rangeOf(value: string, size: number) {
 }
 async function download(c: Ctx, resource: Resource) {
   if (resource.kind !== "file") throw new DavError(405, "Use PROPFIND for collections");
+  // Check request conditions and the pinned preview version before reading any
+  // bytes. That way a stale ETag on a replaced file returns 412 (not 415), and
+  // the signature, size limit and response body below all describe the exact
+  // same immutable resource version.
+  const notModified = checkConditions(c.req.raw, resource, true) === 304;
+  const pinnedEtag = c.get("previewEtag");
+  if (pinnedEtag !== undefined && pinnedEtag !== etag(resource))
+    throw new DavError(412, "If-Match failed");
+  let preview: PreviewInfo | null = null;
+  if (c.get("previewRequested")) {
+    const head = await readPreviewHead(c.env.FILES, resource.object_key!, resource.size);
+    if (!head) throw new DavError(503, "Stored object unavailable");
+    const name = resource.path.split("/").at(-1) ?? "";
+    const info = detectPreview({ name, contentType: resource.content_type }, head);
+    if (!info)
+      throw new DavError(415, "Preview is not available for this file type", "preview_unsupported");
+    const limit = previewLimit(info.kind);
+    if (limit !== null && resource.size > limit)
+      throw new DavError(413, "File exceeds the preview limit", "preview_limit");
+    preview = info;
+  }
   const headers = new Headers({
-    "Content-Type": resource.content_type ?? "application/octet-stream",
+    "Content-Type": preview?.mime ?? resource.content_type ?? "application/octet-stream",
     "Content-Length": String(resource.size),
     ETag: etag(resource),
     "Last-Modified": new Date(resource.modified_at).toUTCString(),
@@ -443,10 +465,10 @@ async function download(c: Ctx, resource: Resource) {
     "Cache-Control": "private, no-cache",
     Vary: "Authorization",
     "X-Content-Type-Options": "nosniff",
-    "Content-Disposition": "attachment",
+    "Content-Disposition": preview ? "inline" : "attachment",
     "Content-Security-Policy": "sandbox",
   });
-  if (checkConditions(c.req.raw, resource, true) === 304) {
+  if (notModified) {
     headers.delete("Content-Length");
     return new Response(null, { status: 304, headers });
   }
