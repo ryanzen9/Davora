@@ -1,4 +1,4 @@
-# Deploy Davora
+# Deploy Davora (达坞)
 
 [简体中文](deployment.md) · [Quick start](../README.en.md)
 

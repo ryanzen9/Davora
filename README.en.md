@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" width="960" alt="Davora" />
+  <img src="docs/assets/banner.svg" width="960" alt="Davora (达坞)" />
 </p>
 
 <h1 align="center">Your files, your cloud.</h1>
 
-<p align="center">A lightweight, self-hosted WebDAV file manager built on Cloudflare.</p>
+<p align="center"><strong>Davora</strong> (/dəˈvɔːrə/, Chinese: <strong>达坞</strong>) — a lightweight, self-hosted WebDAV file manager built on Cloudflare.</p>
 
 <p align="center">
   <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
@@ -22,7 +22,7 @@
 
 **Before deploying**, enable R2, restrict first access and override the build and deploy commands in the [deployment guide](docs/deployment.en.md). For a local CLI rehearsal, run `bun run deploy --dry-run`.
 
-![Davora file manager showing sample folders, files and category cards](docs/assets/files.png)
+![Davora (达坞) file manager showing sample folders, files and category cards](docs/assets/files.png)
 
 ## One workspace, two ways to connect
 
@@ -39,6 +39,10 @@
 3. Press ⌘K in Finder. Paste the URL from the connection details, for example `https://files.example.org/dav/`. Sign in with your username and device password.
 
 Use **Users → Access** to grant a folder and **Revoke** to disconnect a lost device. If sign-in fails, check the exact folder URL, device password and Access policy. Refresh or remount to clear cached listings. Uploads with a positive Content-Length stream to R2 when the runtime supports streaming and are subject to the Cloudflare request-body limit (100 MB on Free/Pro, 200 MB on Business, up to 5 GB on Enterprise); buffered uploads without Content-Length or without streaming support are limited to 64 MiB. There is no push refresh or offline sync. See [troubleshooting](docs/usage.md) and [protocol limits](docs/architecture.md) in Chinese.
+
+## Name & etymology
+
+**Davora** (`/dəˈvɔːrə/`, Chinese: **达坞**, _dá wù_) combines `DAV` (WebDAV) with `-ora`, a suffix evoking space and domain. Its Chinese name **达坞** echoes the sound and pairs **达** (direct access across web and WebDAV) with **坞** (a private dock and harbor for your files).
 
 ## Project resources
 

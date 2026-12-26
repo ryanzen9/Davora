@@ -1,4 +1,4 @@
-# Contributing to Davora
+# Contributing to Davora (达坞)
 
 For reproducible bugs and feature ideas, use [GitHub Issues](https://github.com/ryanzen9/Davora/issues). Report vulnerabilities [privately](SECURITY.md).
 

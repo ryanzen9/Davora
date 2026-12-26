@@ -1,4 +1,4 @@
-# Davora web — live management UI
+# Davora (达坞) web — live management UI
 
 React/Vite client for the [same-origin management API](../docs/openapi.json). The interface uses shadcn, Radix, Geist and Lucide.
 
