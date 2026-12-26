@@ -6,9 +6,9 @@ import {
   Check,
   ChevronRight,
   Copy,
-  Download,
   ExternalLink,
   File,
+  FileJson,
   FileText,
   Film,
   Folder,
@@ -345,20 +345,20 @@ export function PublishedFilesTable({
                   <Button
                     variant="ghost"
                     size="icon"
-                    title="Copy metadata URL"
-                    aria-label={`Copy metadata URL for ${file.name}`}
-                    onClick={() => onCopy(file.url, "Metadata URL")}
+                    title="Copy content URL"
+                    aria-label={`Copy content URL for ${file.name}`}
+                    onClick={() => onCopy(file.contentUrl, "Content URL")}
                   >
                     <Copy />
                   </Button>
                   <Button
                     variant="ghost"
                     size="icon"
-                    title="Copy content URL"
-                    aria-label={`Copy content URL for ${file.name}`}
-                    onClick={() => onCopy(file.contentUrl, "Content URL")}
+                    title="Copy metadata URL"
+                    aria-label={`Copy metadata URL for ${file.name}`}
+                    onClick={() => onCopy(file.url, "Metadata URL")}
                   >
-                    <Download />
+                    <FileJson />
                   </Button>
                   <Button
                     variant="ghost"
