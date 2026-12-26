@@ -3,7 +3,7 @@
   "info": {
     "title": "Davora Management API",
     "version": "1.0.0",
-    "description": "Unified management REST contract. HTTPS required; browser session cookie and same-origin checks. User and admin share resource routes. WebDAV and legacy root-token admin API are documented separately in README. All changes use the same D1/R2 resource service."
+    "description": "Unified REST contract for the management API and unauthenticated read-only public file endpoints. HTTPS required; browser management routes use a session cookie and same-origin checks for writes, while /public routes need no account. WebDAV and legacy root-token admin API are documented separately in README. All changes use the same D1/R2 resource service."
   },
   "servers": [
     {
@@ -32,6 +32,9 @@
     },
     {
       "name": "System"
+    },
+    {
+      "name": "Public"
     }
   ],
   "security": [
@@ -2741,6 +2744,538 @@
           }
         ]
       }
+    },
+    "/admin/public-files": {
+      "get": {
+        "operationId": "listAdminPublicFiles",
+        "tags": ["Public"],
+        "summary": "List files published through the public REST API",
+        "description": "List files published through the public REST API",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-required-role": "admin",
+        "responses": {
+          "200": {
+            "description": "Published file page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AdminPublicFile"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["files", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "publishPublicFile",
+        "tags": ["Public"],
+        "summary": "Publish a file by stable resource ID",
+        "description": "Publish a file by stable resource ID",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-required-role": "admin",
+        "responses": {
+          "201": {
+            "description": "Published file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "publicFile": {
+                      "$ref": "#/components/schemas/AdminPublicFile"
+                    }
+                  },
+                  "required": ["publicFile"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishPublicFile"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/public-files/{id}": {
+      "delete": {
+        "operationId": "unpublishPublicFile",
+        "tags": ["Public"],
+        "summary": "Remove a file from the public REST API",
+        "description": "Remove a file from the public REST API",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-required-role": "admin",
+        "responses": {
+          "204": {
+            "description": "Unpublished"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ]
+      }
+    },
+    "/public/files": {
+      "get": {
+        "operationId": "listPublicFiles",
+        "tags": ["Public"],
+        "summary": "List publicly published files and metadata",
+        "description": "List publicly published files and metadata",
+        "security": [],
+        "x-required-role": "public",
+        "responses": {
+          "200": {
+            "description": "Published file page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PublicFile"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["files", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ]
+      }
+    },
+    "/public/files/{id}": {
+      "get": {
+        "operationId": "getPublicFile",
+        "tags": ["Public"],
+        "summary": "Get public file metadata",
+        "description": "Get public file metadata",
+        "security": [],
+        "x-required-role": "public",
+        "responses": {
+          "200": {
+            "description": "Published file metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "$ref": "#/components/schemas/PublicFile"
+                    }
+                  },
+                  "required": ["file"]
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/public/files/{id}/content": {
+      "get": {
+        "operationId": "downloadPublicFile",
+        "tags": ["Public"],
+        "summary": "Download public file content or requested byte range",
+        "description": "Download public file content or requested byte range",
+        "security": [],
+        "x-required-role": "public",
+        "responses": {
+          "200": {
+            "description": "File bytes",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "description": "Quoted opaque resource version."
+                }
+              },
+              "Last-Modified": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Accept-Ranges": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial file bytes",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "description": "Quoted opaque resource version."
+                }
+              },
+              "Last-Modified": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Accept-Ranges": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "416": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "head": {
+        "operationId": "headPublicFileContent",
+        "tags": ["Public"],
+        "summary": "Read public file content headers (HEAD ignores Range and returns the full length)",
+        "description": "Read public file content headers (HEAD ignores Range and returns the full length)",
+        "security": [],
+        "x-required-role": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File headers (no body)",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "description": "Quoted opaque resource version."
+                }
+              },
+              "Last-Modified": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Accept-Ranges": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "416": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2871,9 +3406,12 @@
               },
               "manageFiles": {
                 "type": "boolean"
+              },
+              "managePublic": {
+                "type": "boolean"
               }
             },
-            "required": ["manageUsers", "manageSystem", "manageFiles"]
+            "required": ["manageUsers", "manageSystem", "manageFiles", "managePublic"]
           }
         },
         "required": ["id", "username", "role", "capabilities"]
@@ -3626,6 +4164,108 @@
         },
         "required": ["images", "videos", "documents", "other"],
         "additionalProperties": false
+      },
+      "PublishPublicFile": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": ["resourceId"]
+      },
+      "PublicFile": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["file"]
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "contentType": {
+            "type": ["string", "null"]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "modifiedAt": {
+            "type": "string"
+          },
+          "etag": {
+            "type": "string",
+            "description": "Quoted opaque resource version.",
+            "examples": ["\"opaque-version\""]
+          },
+          "publishedAt": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "Relative metadata endpoint under the public REST API."
+          },
+          "contentUrl": {
+            "type": "string",
+            "description": "Relative content endpoint under the public REST API."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "size",
+          "contentType",
+          "createdAt",
+          "modifiedAt",
+          "etag",
+          "publishedAt",
+          "url",
+          "contentUrl"
+        ]
+      },
+      "AdminPublicFile": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PublicFile"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "resourceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "ownerId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "ownerUsername": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "publishedBy": {
+                "type": "string"
+              }
+            },
+            "required": ["resourceId", "ownerId", "ownerUsername", "path", "publishedBy"]
+          }
+        ]
       }
     }
   }

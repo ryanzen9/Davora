@@ -44,7 +44,7 @@ For workers.dev unset `DAVORA_CUSTOM_DOMAIN` and set `DAVORA_ORIGIN` to `https:/
 
 For existing resources set `D1_DATABASE_ID` to the actual UUID, specify matching names and run `bun run deploy`. An existing Worker must have a single active version with matching bindings. The script can infer the UUID from it. After partial provisioning, inspect resources, complete missing ones and bind explicitly. If an empty Worker has no active version, use a fresh name.
 
-The script checks private bucket settings and build bindings, applies pending D1 migrations in order (0001–0007 and later), checks for pending SQL and publishes only on success. Investigate permission or migration failures before retrying. Earlier migrations may have committed.
+The script checks private bucket settings and build bindings, applies pending D1 migrations in order (0001–0008 and later), checks for pending SQL and publishes only on success. Investigate permission or migration failures before retrying. Earlier migrations may have committed.
 
 Verify `/ping` returns `pong`, `/api/v1/setup/status` returns a boolean `initialized` and the homepage loads. Access or DNS propagation may block automated probes after deployment. This reports failure without rollback. Keep Access enabled and check in an authorized browser. Upload a sample file, download it and compare it with a WebDAV read. An isolated workers.dev instance passed initial CLI deployment, Access service authentication and data retention checks after redeployment. The hosted wizard has not been tested end to end.
 

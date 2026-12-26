@@ -9,6 +9,7 @@
 3. 在 **Files** 进入用户的实际目录，创建文件夹或上传文件。行菜单提供下载、重命名、复制、移动及删除等适用操作。删除前先备份，暂无回收站。分类卡片汇总可见目录中的图片、视频、文档及其他文件，复制和移动仅限同一所有者空间。
 4. 管理员在目标用户的 **Access** 页授予指定目录只读或读写权限。授权跟随目录移动，删除后原路径重建不会继承授权。降级或撤销会限制后续请求。写入计入所有者的配额。管理员可查看全局空间，在 **System** 检查存储健康、用量和审计。
 5. 侧边栏的 **Links** 分组提供项目 **GitHub repository** 与作者 **Personal blog** 的外部链接，均在新标签页打开；收起侧边栏后图标仍可访问。
+6. 管理员在 **Public** 菜单选择要开放的文件，管理已发布文件的元数据/内容 API 地址并随时取消发布。该接口无需登录，仅返回管理员显式发布的文件。
 
 ## 在线快速预览
 
@@ -31,6 +32,26 @@
 **安全与错误处理**：预览读取使用同源会话与原有目录授权，每次请求（包括 Range 分段请求）都重新鉴权。媒体/PDF 的 `?preview=1` 仅对经内容特征、扩展名和声明 MIME 交叉校验的安全栅格图片、PDF、音频、视频返回准确 MIME 与 `inline`；冲突或 SVG/HTML/JS 等活动格式返回 415，超过预览上限返回 413。类型校验与大小限制在 DAV 取得最终资源版本并检查请求前置条件之后、针对同一 `object_key` 执行，避免并发替换时混用新旧版本。默认下载与 WebDAV 仍为 `attachment`，预览响应保持 `no-store`、`nosniff` 与沙箱 CSP。文本/Markdown 只作为数据解码，不当作 HTML 渲染。原生媒体与 PDF 请求通过 `If-Match` 及 `?preview=1&etag=...` 绑定资源版本，文件版本变化（ETag 不匹配或 pinned 版本不一致）会返回 412 并停止分段拼接，提供 **Reload**；会话失效会走现有登录流程，权限撤销或资源消失时清空内容并隐藏下载操作（包括 Reload 元数据失败时）；网络/服务错误提供 **Retry**，格式不支持、编码不兼容、文件损坏和超限分别说明原因并在有权限时提供 **Download**。
 
 **实测记录（本地隔离 Workers，2026-12-26）**：Chrome 桌面（1280×800）与移动视口（390×844）验证了图片/长图/双指缩放与横滑、多页 PDF 连续滚动与页码跳转及最多 3 个画布按需渲染、MP4 原生播放与倍速（未自动播放）、MP3 音频、中文 UTF-8 文本与 2 MiB 截断、Markdown 安全渲染、无效 UTF-8/空文件/伪造 PNG/不支持 ZIP 的错误状态、键盘 `Space`/方向键/`F`/`Esc` 顺序、焦点恢复以及 PDF 分段请求遇到版本变化后停止渲染并重新加载。WebKit（Safari 内核）验证了图片、PDF、Markdown、MP4 与 MP3 的基础预览。首次打开文件列表只加载列表代码，不加载 PDF.js、PDF Worker 与 Markdown 渲染分包，直到实际打开对应类型。音视频具体编码与 AVIF/HEIC 等图片解码能力仍取决于用户浏览器；HTML、SVG 与脚本不作为预览执行。
+
+## 公开文件 REST API
+
+管理员在侧边栏 **Public** 页面点击 **Publish files**，浏览任意用户空间并勾选文件后发布。每个已发布文件获得独立公开 ID，页面提供复制元数据 URL、内容 URL、打开元数据及 **Unpublish**。取消发布或删除文件/目录后公开地址立即失效；替换内容、重命名或移动文件会继续返回最新内容与元数据。
+
+公开接口无需 Cookie 或设备密码，并允许跨域只读访问：
+
+```sh
+# 列出已发布文件及元数据
+curl https://files.example.org/api/v1/public/files
+
+# 查看单个文件元数据
+curl https://files.example.org/api/v1/public/files/{publicId}
+
+# 下载内容（支持 Range 与 If-None-Match）
+curl -i https://files.example.org/api/v1/public/files/{publicId}/content
+curl -i -H 'Range: bytes=0-1023' https://files.example.org/api/v1/public/files/{publicId}/content
+```
+
+元数据包含 `id`、`name`、`kind`、`size`、`contentType`、`createdAt`、`modifiedAt`、`etag`、`publishedAt`、`url` 和 `contentUrl`，不包含内部资源 ID、所有者或内部目录路径。列表接口支持 `limit`（1–100）和返回的 `nextCursor`。该功能只读；公开接口不提供上传、修改或删除。
 
 ## 连接 WebDAV
 

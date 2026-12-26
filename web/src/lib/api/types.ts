@@ -11,3 +11,5 @@ export type Grant = components["schemas"]["GrantListItem"];
 export type AuditEvent = components["schemas"]["AuditEvent"];
 export type Category = components["schemas"]["FileCategory"];
 export type Sort = "name" | "size" | "modifiedAt";
+export type PublicFile = components["schemas"]["PublicFile"];
+export type AdminPublicFile = components["schemas"]["AdminPublicFile"];

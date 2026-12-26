@@ -5,7 +5,7 @@ import app from "../src/index.ts";
 import { applyMigrations } from "./migrations.ts";
 import { mintSecret, secretHash } from "../src/auth/credentials.ts";
 
-it("upgrades pre-management D1/R2 data through all seven migrations and validates existing DAV and new web access", async () => {
+it("upgrades pre-management D1/R2 data through all eight migrations and validates existing DAV and new web access", async () => {
   const { env, dispose } = await createTestEnv();
   try {
     await applyMigrations(env.DB, 3);
@@ -27,7 +27,7 @@ it("upgrades pre-management D1/R2 data through all seven migrations and validate
         "INSERT INTO dav_uploads(object_key,user_id,created_at) VALUES ('legacy/key','legacy','2026-01-01')",
       ),
     ]);
-    await applyMigrations(env.DB, 7, 3);
+    await applyMigrations(env.DB, 8, 3);
     const origin = "https://davora.test",
       password = "test-upgrade-password";
     const request = (path: string, method = "GET", data?: object, session?: string) =>
@@ -84,6 +84,17 @@ it("upgrades pre-management D1/R2 data through all seven migrations and validate
       ).first("id"),
       "legacy-root",
     );
+    const published = await request(
+      "/api/v1/admin/public-files",
+      "POST",
+      { resourceId: "legacy-file" },
+      admin,
+    );
+    assert.equal(published.status, 201);
+    const share = ((await published.json()) as { publicFile: { contentUrl: string } }).publicFile;
+    const publicContent = await app.request(origin + share.contentUrl, {}, env);
+    assert.equal(publicContent.status, 200);
+    assert.equal(await publicContent.text(), "legacy contents");
     assert.equal(
       (await request("/api/v1/setup", "POST", { username: "oops", password })).status,
       409,

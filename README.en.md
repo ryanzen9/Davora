@@ -31,6 +31,7 @@
 - Create separate user spaces, set storage quotas and grant read-only or read/write access to specific folders.
 - Issue a separate password per device and revoke it without changing your web password.
 - Keep files and metadata in your own Cloudflare account. Review service health and audit events.
+- Publish selected files from the admin **Public** menu to read-only REST endpoints for metadata and content without sign-in, and revoke access at any time.
 
 ## First steps
 

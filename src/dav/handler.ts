@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { AppEnv } from "../auth/middleware.ts";
 import { detectPreview, previewLimit, readPreviewHead, type PreviewInfo } from "../api/preview.ts";
+import { decideRange, isNotModified, parseEtagList } from "../http/content.ts";
 import { credentialGuard } from "../auth/resource-access.ts";
 import { destinationPath, withinScope } from "../auth/paths.ts";
 import {
@@ -80,16 +81,11 @@ function checkConditions(request: Request, resource: Resource | null, read = fal
   const noneMatch = request.headers.get("If-None-Match");
   const current = resource ? etag(resource) : null;
   const includes = (header: string, weak: boolean) => {
-    const value = header.trim();
-    if (value === "*") return current !== null;
     // Commas and asterisks can appear *inside* opaque entity-tags. Do not split
     // the field on commas or accidentally treat a quoted asterisk as wildcard.
-    const items = value.match(/(?:W\/)?"[!#-~\x80-\xff]*"/g);
-    if (
-      !items?.length ||
-      !/^(?:W\/)?"[!#-~\x80-\xff]*"(?:[ \t]*,[ \t]*(?:W\/)?"[!#-~\x80-\xff]*")*$/.test(value)
-    )
-      throw new DavError(400, "Invalid entity-tag condition");
+    const items = parseEtagList(header);
+    if (!items) throw new DavError(400, "Invalid entity-tag condition");
+    if (items.length === 1 && items[0] === "*") return current !== null;
     return (
       current !== null && items.some((item) => (weak ? item.replace(/^W\//, "") : item) === current)
     );
@@ -103,15 +99,17 @@ function checkConditions(request: Request, resource: Resource | null, read = fal
     )
       throw new DavError(412, "If-Unmodified-Since failed");
   }
+  if (
+    read &&
+    resource &&
+    isNotModified(request.headers, {
+      size: resource.size,
+      modifiedAt: resource.modified_at,
+      etag: etag(resource),
+    })
+  )
+    return 304;
   if (noneMatch !== null && includes(noneMatch, true)) return read ? 304 : 412;
-  if (read && noneMatch === null && resource && request.headers.has("If-Modified-Since")) {
-    const date = Date.parse(request.headers.get("If-Modified-Since")!);
-    if (
-      !Number.isNaN(date) &&
-      Math.floor(Date.parse(resource.modified_at) / 1000) <= Math.floor(date / 1000)
-    )
-      return 304;
-  }
   return null;
 }
 
@@ -412,27 +410,6 @@ async function proppatch(c: Ctx, store: Store, resource: Resource, revision: num
   ]);
 }
 
-function rangeOf(value: string, size: number) {
-  const match = /^bytes=(\d*)-(\d*)$/.exec(value);
-  if (!match || (!match[1] && !match[2]) || size === 0) return null;
-  let start: number, end: number;
-  if (!match[1]) {
-    const suffix = Number(match[2]);
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) return null;
-    start = Math.max(0, size - suffix);
-    end = size - 1;
-  } else {
-    start = Number(match[1]);
-    end = match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
-  }
-  return Number.isSafeInteger(start) &&
-    Number.isSafeInteger(end) &&
-    start >= 0 &&
-    start < size &&
-    end >= start
-    ? { offset: start, length: end - start + 1 }
-    : null;
-}
 async function download(c: Ctx, resource: Resource) {
   if (resource.kind !== "file") throw new DavError(405, "Use PROPFIND for collections");
   // Check request conditions and the pinned preview version before reading any
@@ -472,21 +449,17 @@ async function download(c: Ctx, resource: Resource) {
     headers.delete("Content-Length");
     return new Response(null, { status: 304, headers });
   }
-  const requested = c.req.method === "GET" ? c.req.header("Range") : undefined;
-  const ifRange = c.req.header("If-Range");
-  const usable =
-    requested &&
-    (!ifRange ||
-      ifRange === etag(resource) ||
-      (!Number.isNaN(Date.parse(ifRange)) &&
-        Math.floor(Date.parse(resource.modified_at) / 1000) <=
-          Math.floor(Date.parse(ifRange) / 1000)));
-  const range = usable ? rangeOf(requested, resource.size) : null;
-  if (usable && !range)
+  const decision = decideRange(c.req.method, c.req.raw.headers, {
+    size: resource.size,
+    modifiedAt: resource.modified_at,
+    etag: etag(resource),
+  });
+  if (decision.kind === "unsatisfiable")
     return new Response(null, {
       status: 416,
       headers: { "Content-Range": "bytes */" + resource.size },
     });
+  const range = decision.kind === "partial" ? decision.range : null;
   if (range) {
     headers.set(
       "Content-Range",

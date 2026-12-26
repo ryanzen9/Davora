@@ -96,7 +96,7 @@ try {
   }
   assert.ok(ready, "Local HTTPS worker did not start");
   // Static frontend routes share the HTTPS origin; never intercept API or DAV.
-  for (const path of ["/", "/files", "/users", "/system"]) {
+  for (const path of ["/", "/files", "/users", "/public", "/system"]) {
     const page = checked(
       await call("GET", path, { headers: { Accept: "text/html", "Sec-Fetch-Mode": "navigate" } }),
       200,
@@ -436,6 +436,25 @@ try {
       "audit",
     ).body.events.some((e) => e.kind === "grant.revoked"),
   );
+  const publicFile = checked(
+    await call("POST", api + "/admin/public-files", {
+      session: admin,
+      data: { resourceId: file.id },
+    }),
+    201,
+    "publish public file",
+  ).body.publicFile;
+  const publicPage = checked(await call("GET", api + "/public/files"), 200, "public list");
+  assert.equal(publicPage.headers["access-control-allow-origin"], "*");
+  assert.ok(publicPage.body.files.some((f) => f.id === publicFile.id));
+  const publicContent = checked(await call("GET", publicFile.contentUrl), 200, "public content");
+  assert.equal(publicContent.body, "original");
+  checked(
+    await call("DELETE", api + "/admin/public-files/" + publicFile.id, { session: admin }),
+    204,
+    "unpublish public file",
+  );
+  checked(await call("GET", publicFile.contentUrl), 404, "revoked public file");
   checked(
     await call("DELETE", api + "/credentials/" + credential.id, { session: own }),
     204,
@@ -445,7 +464,7 @@ try {
   checked(await call("POST", api + "/auth/logout", { session: own }), 204, "logout");
   checked(await call("GET", api + "/auth/me", { session: own }), 401, "revoked web session");
   console.log(
-    "PASS: seven migrations; real HTTPS setup, roles, REST/DAV CRUD, Class 2 locking, grants, ETags, partial-write protection, quota, audit and revocation.",
+    "PASS: eight migrations; real HTTPS setup, roles, REST/DAV CRUD, Class 2 locking, grants, public files, ETags, partial-write protection, quota, audit and revocation.",
   );
 } catch (error) {
   console.error("Local HTTPS verification failed", error.message);
