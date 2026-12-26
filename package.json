@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "bun run web:build && cf dev",
+    "start:workerd": "node scripts/workerd/start.mjs",
+    "test:workerd": "bun run build && node scripts/test-management-https.mjs --workerd",
     "start": "node src/standalone/cli.ts",
     "cf-typegen": "cf workers types",
     "typecheck": "bun run cf-typegen && tsc --noEmit",
@@ -36,7 +38,8 @@
     "oxfmt": "0.84.0",
     "oxlint": "1.99.0",
     "typescript": "7.1.2",
-    "vite": "8.4.6"
+    "vite": "8.4.6",
+    "workerd": "1.20261217.1"
   },
   "engines": {
     "node": "^22.19.0 || ^24.11.0 || >=26.0.0"

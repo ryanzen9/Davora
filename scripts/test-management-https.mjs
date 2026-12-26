@@ -1,6 +1,7 @@
+import { terminate } from "./workerd/stop.mjs";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import https from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 // Real local Worker (not app.request), isolated D1/R2 and synthetic credentials.
 // TLS validation is disabled only for this loopback self-signed test request.
 const state = await mkdtemp(join(tmpdir(), "davora-management-https-"));
+const workerd = process.argv.includes("--workerd");
 const cli = resolve("node_modules/cf/bin/cf");
 let child,
   logs = "";
@@ -66,15 +68,63 @@ function checked(response, status, label) {
   return response;
 }
 const cookie = (r) => r.headers["set-cookie"][0].split(";")[0];
-try {
-  const migrate = spawnSync("bun", ["run", "db:local", "--persist-to", state], {
-    env: config,
-    stdio: ["ignore", "pipe", "pipe"],
-    encoding: "utf8",
-    timeout: 60000,
-  });
-  assert.equal(migrate.status, 0, "Local migrations failed: " + (migrate.stderr ?? ""));
-  child = spawn(process.execPath, [cli, "dev"], {
+if (workerd) {
+  config.DAVORA_WORKERD_DATA = join(state, "data");
+  config.DAVORA_TLS_CERT = join(state, "cert.pem");
+  config.DAVORA_TLS_KEY = join(state, "key.pem");
+  execFileSync("openssl", [
+    "req",
+    "-x509",
+    "-newkey",
+    "ec",
+    "-pkeyopt",
+    "ec_paramgen_curve:prime256v1",
+    "-nodes",
+    "-keyout",
+    config.DAVORA_TLS_KEY,
+    "-out",
+    config.DAVORA_TLS_CERT,
+    "-days",
+    "1",
+    "-subj",
+    "/CN=localhost",
+  ]);
+}
+async function start() {
+  if (!workerd) {
+    const migrate = spawnSync("bun", ["run", "db:local", "--persist-to", state], {
+      env: config,
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
+      timeout: 60000,
+    });
+    assert.equal(migrate.status, 0, "Local migrations failed: " + (migrate.stderr ?? ""));
+  }
+  const image = workerd && process.env.DAVORA_TEST_WORKERD_IMAGE;
+  const command = image
+    ? [
+        "docker",
+        "run",
+        "--rm",
+        "--memory=768m",
+        "-p",
+        `127.0.0.1:${port}:8787`,
+        "-v",
+        state + ":/fixture",
+        "-e",
+        "DAVORA_WORKERD_DATA=/fixture/data",
+        "-e",
+        "DAVORA_HOST=0.0.0.0",
+        "-e",
+        "DAVORA_TLS_CERT=/fixture/cert.pem",
+        "-e",
+        "DAVORA_TLS_KEY=/fixture/key.pem",
+        image,
+      ]
+    : workerd
+      ? [process.execPath, "scripts/workerd/start.mjs"]
+      : [process.execPath, cli, "dev"];
+  child = spawn(command[0], command.slice(1), {
     env: config,
     detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe"],
@@ -95,6 +145,15 @@ try {
     await sleep(500);
   }
   assert.ok(ready, "Local HTTPS worker did not start");
+}
+async function stopWorkerd() {
+  if (child && child.exitCode === null && child.signalCode === null) {
+    await terminate(child, 12000, { group: true });
+    assert.equal(child.exitCode, 0, "workerd shutdown: " + child.signalCode);
+  }
+}
+try {
+  await start();
   // Static frontend routes share the HTTPS origin; never intercept API or DAV.
   for (const path of ["/", "/files", "/users", "/public", "/system"]) {
     const page = checked(
@@ -316,6 +375,22 @@ try {
     201,
     "grant",
   ).body.grant;
+  if (workerd) {
+    await stopWorkerd();
+    await start();
+    assert.equal(
+      checked(await call("GET", "/dav/Docs/test.txt", { basic }), 200, "persistent DAV file").body,
+      "original",
+    );
+    assert.equal(
+      checked(
+        await call("GET", "/dav/Docs/test.txt", { basic, headers: { Range: "bytes=1-3" } }),
+        206,
+        "persistent range",
+      ).body,
+      "rig",
+    );
+  }
   assert.equal(
     checked(
       await call("GET", api + "/resources/categories", { session: visitor }),
@@ -463,6 +538,24 @@ try {
   checked(await call("GET", "/dav/Docs/test.txt", { basic }), 401, "revoked DAV credential");
   checked(await call("POST", api + "/auth/logout", { session: own }), 204, "logout");
   checked(await call("GET", api + "/auth/me", { session: own }), 401, "revoked web session");
+  if (workerd && !process.env.DAVORA_TEST_WORKERD_IMAGE) {
+    await stopWorkerd();
+    const output = ".cloudflare/output/v1/workers/default";
+    const root = join(state, output);
+    const configPath = "worker.config.json";
+    const worker = JSON.parse(await readFile(join(output, configPath), "utf8"));
+    assert.deepEqual(worker.triggers, [{ type: "scheduled", schedule: "0 3 * * *" }]);
+    delete worker.triggers;
+    delete worker.assets;
+    await mkdir(join(root, "bundle"), { recursive: true });
+    await writeFile(join(root, configPath), JSON.stringify(worker));
+    await cp("scripts/workerd/bindings-test.mjs", join(root, "bundle/index.js"));
+    execFileSync(
+      "node_modules/.bin/workerd",
+      ["test", "--experimental", "--data-dir", config.DAVORA_WORKERD_DATA, state],
+      { env: {}, stdio: "inherit" },
+    );
+  }
   console.log(
     "PASS: eight migrations; real HTTPS setup, roles, REST/DAV CRUD, Class 2 locking, grants, public files, ETags, partial-write protection, quota, audit and revocation.",
   );
@@ -471,18 +564,15 @@ try {
   console.error(logs);
   process.exitCode = 1;
 } finally {
-  if (child && child.exitCode === null) {
-    try {
-      if (process.platform === "win32") child.kill();
-      else process.kill(-child.pid, "SIGTERM");
-    } catch {}
-    await Promise.race([new Promise((res) => child.once("exit", res)), sleep(5000)]);
-    if (child.exitCode === null) {
-      try {
-        if (process.platform === "win32") child.kill("SIGKILL");
-        else process.kill(-child.pid, "SIGKILL");
-      } catch {}
+  try {
+    if (workerd) await stopWorkerd();
+    else if (child && child.exitCode === null && child.signalCode === null) {
+      await terminate(child, 5000, { group: true, signalGroup: true });
     }
+  } catch (error) {
+    console.error("HTTPS test shutdown failed", error);
+    process.exitCode = 1;
+  } finally {
+    await rm(state, { recursive: true, force: true });
   }
-  await rm(state, { recursive: true, force: true });
 }
