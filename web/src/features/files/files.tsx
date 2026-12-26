@@ -330,13 +330,6 @@ export function FilesPage() {
     },
     [navigate],
   );
-  const navigateFolder = useCallback(
-    (r: Resource) => {
-      if (r.kind === "directory") go(r.id);
-      else setSelectedId(r.id);
-    },
-    [go],
-  );
   const refresh = async () => {
     setPaging({ key: pagingKey, cursors: [undefined] });
     await queryClient.invalidateQueries({ queryKey: ["session", session.id] });
@@ -375,7 +368,7 @@ export function FilesPage() {
   const actions = useCallback(
     (r: Resource): Action[] => [
       ...(r.kind === "directory"
-        ? [{ label: "Open folder", icon: FolderOpen, run: () => navigateFolder(r) }]
+        ? [{ label: "Open folder", icon: FolderOpen, run: () => go(r.id) }]
         : []),
       ...(category && r.parentId !== null
         ? [{ label: "Open containing folder", icon: FolderOpen, run: () => go(r.parentId) }]
@@ -406,7 +399,6 @@ export function FilesPage() {
         icon: Pencil,
         disabled: !writable(r) || busy,
         run: () => {
-          setSelectedId(r.id);
           setName(r.name);
           setError("");
           setEdit({ kind: "rename", resource: r });
@@ -445,7 +437,7 @@ export function FilesPage() {
         },
       },
     ],
-    [busy, category, go, navigateFolder, openPreview, writable],
+    [busy, category, go, openPreview, writable],
   );
   const columns = useMemo<ColumnDef<Resource>[]>(
     () => [
@@ -459,12 +451,6 @@ export function FilesPage() {
             <button
               type="button"
               data-file-name={r.id}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (r.kind === "directory") navigateFolder(r);
-                else openPreview(r, e.currentTarget);
-              }}
-              onDoubleClick={(e) => e.stopPropagation()}
               className="flex w-full min-w-0 items-center gap-3 text-left"
             >
               <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-foreground">
@@ -519,7 +505,7 @@ export function FilesPage() {
         ),
       },
     ],
-    [category, navigateFolder, actions, openPreview],
+    [category, actions],
   );
   const table = useReactTable({
     data: items,
@@ -530,25 +516,10 @@ export function FilesPage() {
     getRowId: (r) => r.id,
   });
   const detail = selected ? (
-    <ResourceDetails
-      resource={selected}
-      onClose={() => setSelectedId(null)}
-      actions={actions(selected)}
-    />
+    <ResourceDetails resource={selected} actions={actions(selected)} />
   ) : (
     selectedRow && (
       <CardContent className="flex flex-col gap-3 py-4">
-        <div className="flex justify-between items-center">
-          <span>Details</span>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setSelectedId(null)}
-            aria-label="Close details"
-          >
-            <X />
-          </Button>
-        </div>
         {detailQuery.isError ? (
           <p role="alert" className="text-sm text-destructive">
             {errorMessage(detailQuery.error)}
@@ -863,10 +834,15 @@ export function FilesPage() {
                       <ContextMenuTrigger asChild>
                         <TableRow
                           data-state={selectedId === row.id ? "selected" : undefined}
-                          onClick={() => setSelectedId(row.id)}
-                          onDoubleClick={() => {
-                            if (row.original.kind === "directory") navigateFolder(row.original);
-                            else openPreview(row.original);
+                          onClick={(event) => {
+                            if (row.original.kind === "directory") go(row.id);
+                            else
+                              openPreview(
+                                row.original,
+                                event.currentTarget.querySelector<HTMLButtonElement>(
+                                  "[data-file-name]",
+                                ),
+                              );
                           }}
                           className="group/row cursor-pointer h-12"
                         >
@@ -941,7 +917,24 @@ export function FilesPage() {
             </div>
           </div>
         </Card>
-        {wide && detail && <Card className="workspace-panel sticky top-4">{detail}</Card>}
+        {wide && detail && (
+          <Card className="workspace-panel sticky top-4">
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <CardTitle>Details</CardTitle>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Close details"
+                  onClick={() => setSelectedId(null)}
+                >
+                  <X />
+                </Button>
+              </div>
+            </CardHeader>
+            {detail}
+          </Card>
+        )}
       </div>
       {!wide && (
         <Sheet
@@ -952,8 +945,8 @@ export function FilesPage() {
         >
           <SheetContent side="bottom" className="max-h-[85vh] overflow-y-auto rounded-t-2xl">
             <SheetHeader>
-              <SheetTitle>File details</SheetTitle>
-              <SheetDescription>Selected item</SheetDescription>
+              <SheetTitle>Details</SheetTitle>
+              <SheetDescription className="sr-only">{selectedRow?.name}</SheetDescription>
             </SheetHeader>
             {detail}
           </SheetContent>
@@ -1246,73 +1239,55 @@ export function FilesPage() {
     </section>
   );
 }
-function ResourceDetails({
-  resource: r,
-  onClose,
-  actions,
-}: {
-  resource: Resource;
-  onClose: () => void;
-  actions: Action[];
-}) {
+function ResourceDetails({ resource: r, actions }: { resource: Resource; actions: Action[] }) {
   const Icon = itemIcon(r);
   return (
-    <>
-      <CardHeader>
-        <div className="flex items-center justify-between">
-          <CardTitle>Details</CardTitle>
-          <Button variant="ghost" size="icon" aria-label="Close details" onClick={onClose}>
-            <X />
-          </Button>
+    <CardContent className="flex flex-col gap-5">
+      <div className="flex items-center gap-3">
+        <div className="grid size-14 shrink-0 place-items-center rounded-xl bg-muted">
+          <Icon className="size-7" />
         </div>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-5">
-        <div className="flex items-center gap-3">
-          <div className="grid size-14 shrink-0 place-items-center rounded-xl bg-muted">
-            <Icon className="size-7" />
-          </div>
-          <div className="min-w-0">
-            <p className="break-words font-semibold">{r.name}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{typeName(r)}</p>
-          </div>
+        <div className="min-w-0">
+          <p className="break-words font-semibold">{r.name}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{typeName(r)}</p>
         </div>
-        <Badge variant="secondary" className="w-fit">
-          {r.permission === "write" ? "Read & write" : "Read only"}
-        </Badge>
-        <dl className="flex flex-col gap-4 text-sm">
-          {[
-            ["Location", r.path],
-            ["Size", r.kind === "directory" ? "—" : formatBytes(r.size)],
-            ["Created", formatDate(r.createdAt)],
-            ["Modified", formatDate(r.modifiedAt)],
-          ].map(([key, value]) => (
-            <div key={key} className="flex flex-col gap-1">
-              <dt className="text-xs text-muted-foreground">{key}</dt>
-              <dd className="break-words">{value}</dd>
-            </div>
+      </div>
+      <Badge variant="secondary" className="w-fit">
+        {r.permission === "write" ? "Read & write" : "Read only"}
+      </Badge>
+      <dl className="flex flex-col gap-4 text-sm">
+        {[
+          ["Location", r.path],
+          ["Size", r.kind === "directory" ? "—" : formatBytes(r.size)],
+          ["Created", formatDate(r.createdAt)],
+          ["Modified", formatDate(r.modifiedAt)],
+        ].map(([key, value]) => (
+          <div key={key} className="flex flex-col gap-1">
+            <dt className="text-xs text-muted-foreground">{key}</dt>
+            <dd className="break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="flex flex-wrap gap-2">
+        {actions
+          .filter((a) =>
+            ["Preview", "Download", "Rename", "Open folder", "Open containing folder"].includes(
+              a.label,
+            ),
+          )
+          .map((a) => (
+            <Button
+              key={a.label}
+              variant="outline"
+              disabled={a.disabled}
+              onClick={() => a.run(null)}
+            >
+              <a.icon data-icon="inline-start" />
+              {a.label}
+            </Button>
           ))}
-        </dl>
-        <div className="flex flex-wrap gap-2">
-          {actions
-            .filter((a) =>
-              ["Preview", "Download", "Rename", "Open folder", "Open containing folder"].includes(
-                a.label,
-              ),
-            )
-            .map((a) => (
-              <Button
-                key={a.label}
-                variant="outline"
-                disabled={a.disabled}
-                onClick={() => a.run(null)}
-              >
-                <a.icon data-icon="inline-start" />
-                {a.label}
-              </Button>
-            ))}
-          <ActionMenus actions={actions} label={r.name} triggerId={r.id} />
-        </div>
-      </CardContent>
-    </>
+        <ActionMenus actions={actions} label={r.name} triggerId={r.id} />
+      </div>
+    </CardContent>
   );
 }
