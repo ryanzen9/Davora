@@ -4,6 +4,7 @@ import type { AppEnv } from "../auth/middleware.ts";
 import { requireWebAdmin, requireWebSession } from "../auth/session.ts";
 import { pageLimit, sessionCondition } from "../auth/accounts.ts";
 import { readObject } from "../auth/admin.ts";
+import { decideRange, isNotModified } from "../http/content.ts";
 
 type Ctx = Context<AppEnv>;
 type Row = {
@@ -122,38 +123,6 @@ async function find(c: Ctx, id: string) {
     .bind(id)
     .first<Row>();
 }
-function rangeOf(value: string, size: number) {
-  const match = /^bytes=(\d*)-(\d*)$/.exec(value);
-  if (!match || (!match[1] && !match[2]) || size === 0) return null;
-  let start: number, end: number;
-  if (!match[1]) {
-    const suffix = Number(match[2]);
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) return null;
-    start = Math.max(0, size - suffix);
-    end = size - 1;
-  } else {
-    start = Number(match[1]);
-    end = match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
-  }
-  return Number.isSafeInteger(start) &&
-    Number.isSafeInteger(end) &&
-    start >= 0 &&
-    start < size &&
-    end >= start
-    ? { offset: start, length: end - start + 1 }
-    : null;
-}
-function matchesEtag(header: string, current: string) {
-  const value = header.trim();
-  if (value === "*") return true;
-  const items = value.match(/(?:W\/)?"[!#-~\x80-\xff]*"/g);
-  if (
-    !items?.length ||
-    !/^(?:W\/)?"[!#-~\x80-\xff]*"(?:[ \t]*,[ \t]*(?:W\/)?"[!#-~\x80-\xff]*")*$/.test(value)
-  )
-    return false;
-  return items.some((item) => item.replace(/^W\//, "") === current);
-}
 
 export const publicAdmin = new Hono<AppEnv>();
 publicAdmin.use("*", requireWebSession, requireWebAdmin);
@@ -243,6 +212,11 @@ publicApi.get("/files/:id/content", async (c) => {
     .first<StoredPublicFile>();
   if (!resource) return c.json({ error: "Public file not found" }, 404);
   const currentEtag = etag(resource.version);
+  const version = {
+    size: resource.size,
+    modifiedAt: resource.modified_at,
+    etag: currentEtag,
+  };
   const headers = new Headers({
     "Content-Type": resource.content_type ?? "application/octet-stream",
     "Content-Length": String(resource.size),
@@ -254,34 +228,17 @@ publicApi.get("/files/:id/content", async (c) => {
     "Content-Disposition": "attachment",
     "Content-Security-Policy": "sandbox",
   });
-  const noneMatch = c.req.header("If-None-Match");
-  const modifiedSince = c.req.header("If-Modified-Since");
-  const notModified =
-    noneMatch !== undefined
-      ? matchesEtag(noneMatch, currentEtag)
-      : modifiedSince !== undefined &&
-        !Number.isNaN(Date.parse(modifiedSince)) &&
-        Math.floor(Date.parse(resource.modified_at) / 1000) <=
-          Math.floor(Date.parse(modifiedSince) / 1000);
-  if (notModified) {
+  if (isNotModified(c.req.raw.headers, version)) {
     headers.delete("Content-Length");
     return new Response(null, { status: 304, headers });
   }
-  const requested = c.req.header("Range");
-  const ifRange = c.req.header("If-Range");
-  const usable =
-    requested &&
-    (!ifRange ||
-      ifRange === currentEtag ||
-      (!Number.isNaN(Date.parse(ifRange)) &&
-        Math.floor(Date.parse(resource.modified_at) / 1000) <=
-          Math.floor(Date.parse(ifRange) / 1000)));
-  const range = usable ? rangeOf(requested, resource.size) : null;
-  if (usable && !range) {
+  const decision = decideRange(c.req.method, c.req.raw.headers, version);
+  if (decision.kind === "unsatisfiable") {
     headers.delete("Content-Length");
     headers.set("Content-Range", "bytes */" + resource.size);
     return new Response(null, { status: 416, headers });
   }
+  const range = decision.kind === "partial" ? decision.range : null;
   if (range) {
     headers.set(
       "Content-Range",

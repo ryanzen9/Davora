@@ -724,7 +724,11 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /**
+         * Read public file content headers (HEAD ignores Range and returns the full length)
+         * @description Read public file content headers (HEAD ignores Range and returns the full length)
+         */
+        head: operations["headPublicFileContent"];
         patch?: never;
         trace?: never;
     };
@@ -2595,6 +2599,47 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            416: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    headPublicFileContent: {
+        parameters: {
+            query?: never;
+            header?: {
+                Range?: string;
+                "If-None-Match"?: string;
+                "If-Modified-Since"?: string;
+                "If-Range"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description File headers (no body) */
+            200: {
+                headers: {
+                    ETag?: string;
+                    "Last-Modified"?: string;
+                    "Accept-Ranges"?: string;
+                    "Content-Length"?: string;
+                    "Content-Disposition"?: string;
+                    "Access-Control-Allow-Origin"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: components["responses"]["Error"];
             416: components["responses"]["Error"];
             503: components["responses"]["Error"];

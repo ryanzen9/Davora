@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   ArrowLeft,
@@ -63,10 +63,11 @@ import {
 import { More, QueryNotice, useAction, useRoots } from "@/features/account/shared";
 import {
   absolutePublicUrl,
+  fetchAllPublishedResourceIds,
   fetchPublicFilePage,
   fileTypeLabel,
   publicFilesQueryKey,
-  publishPublicFile,
+  publishPublicFileBatch,
   unpublishPublicFile,
   type CatalogPage,
 } from "./public-files-api";
@@ -422,6 +423,15 @@ function PublishFilesDialog({
 }) {
   const roots = useRoots();
   const queryClient = useQueryClient();
+  const allPublished = useQuery({
+    queryKey: [...publicFilesQueryKey(sessionId), "published-resource-ids"],
+    queryFn: ({ signal }) => fetchAllPublishedResourceIds(signal),
+  });
+  const knownPublishedIds = useMemo(() => {
+    const ids = new Set(publishedIds);
+    if (allPublished.data) for (const id of allPublished.data) ids.add(id);
+    return ids;
+  }, [allPublished.data, publishedIds]);
   const [stack, setStack] = useState<{ id: string; name: string }[]>([]);
   const current = stack[stack.length - 1];
   const [selected, setSelected] = useState<Selection>(() => new Map());
@@ -458,7 +468,7 @@ function PublishFilesDialog({
     ? (catalog.data?.pages[0]?.directory?.path ?? current.name)
     : "Spaces";
   const toggle = (resource: Resource) => {
-    if (publishedIds.has(resource.id) || busy) return;
+    if (knownPublishedIds.has(resource.id) || busy) return;
     setError("");
     setSelected((currentSelection) => {
       const next = new Map(currentSelection);
@@ -471,26 +481,26 @@ function PublishFilesDialog({
     if (!selected.size || busy) return;
     setBusy(true);
     setError("");
-    const remaining: Selection = new Map(selected);
-    let published = 0;
-    for (const id of remaining.keys()) {
-      try {
-        await publishPublicFile(id);
-        remaining.delete(id);
-        published++;
-      } catch (failure) {
-        setError(errorMessage(failure));
-        break;
-      }
-    }
-    setSelected(remaining);
+    const result = await publishPublicFileBatch([...selected.keys()]);
+    const remainingIds = new Set(result.remaining);
+    setSelected(new Map([...selected].filter(([id]) => remainingIds.has(id))));
     setBusy(false);
-    if (published) void queryClient.invalidateQueries({ queryKey: ["session", sessionId] });
-    if (remaining.size === 0) {
-      toast.success(`Published ${published} file${published === 1 ? "" : "s"}`);
+    const published = result.published.length;
+    const already = result.alreadyPublic.length;
+    if (published || already)
+      void queryClient.invalidateQueries({ queryKey: ["session", sessionId] });
+    if (result.remaining.length === 0) {
+      if (published && already)
+        toast.success(`Published ${published} files; ${already} already public`);
+      else if (published) toast.success(`Published ${published} file${published === 1 ? "" : "s"}`);
+      else if (already) toast.success(`${already} file${already === 1 ? "" : "s"} already public`);
       close();
-    } else if (published) {
-      toast.success(`Published ${published} file${published === 1 ? "" : "s"}`);
+    } else {
+      if (result.failure) setError(errorMessage(result.failure.error));
+      if (published || already)
+        toast.success(
+          `Published ${published} file${published === 1 ? "" : "s"}${already ? `; ${already} already public` : ""}`,
+        );
     }
   };
   return (
@@ -569,7 +579,7 @@ function PublishFilesDialog({
                 </Button>
               ))}
               {files.map((file) => {
-                const already = publishedIds.has(file.id);
+                const already = knownPublishedIds.has(file.id);
                 const checked = already || selected.has(file.id);
                 return (
                   <label

@@ -1,15 +1,40 @@
-import { api, expectData, expectOk } from "@/lib/api/client";
+import { ApiError, api, expectData, expectOk } from "@/lib/api/client";
 import type { AdminPublicFile, Resource } from "@/lib/api/types";
 
 export const publicFilesQueryKey = (sessionId: string) =>
   ["session", sessionId, "admin", "public-files"] as const;
 
-export async function fetchPublicFilePage(cursor: string | undefined, signal?: AbortSignal) {
+export async function fetchPublicFilePage(
+  cursor: string | undefined,
+  signal?: AbortSignal,
+  limit = 50,
+) {
   return expectData(
     await api.GET("/admin/public-files", {
-      params: { query: { limit: 50, ...(cursor ? { cursor } : {}) } },
+      params: { query: { limit, ...(cursor ? { cursor } : {}) } },
       signal,
     }),
+  );
+}
+
+export async function collectPublishedResourceIds(
+  fetchPage: (
+    cursor: string | undefined,
+  ) => Promise<{ files: { resourceId: string }[]; nextCursor: string | null }>,
+): Promise<Set<string>> {
+  const ids = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await fetchPage(cursor);
+    for (const file of page.files) ids.add(file.resourceId);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return ids;
+}
+
+export async function fetchAllPublishedResourceIds(signal?: AbortSignal): Promise<Set<string>> {
+  return collectPublishedResourceIds(
+    async (cursor) => await fetchPublicFilePage(cursor, signal, 100),
   );
 }
 
@@ -20,6 +45,39 @@ export async function publishPublicFile(resourceId: string): Promise<AdminPublic
       body: { resourceId },
     }),
   ).publicFile;
+}
+
+export type PublishBatchResult = {
+  published: string[];
+  alreadyPublic: string[];
+  remaining: string[];
+  failure: { id: string; error: unknown } | null;
+};
+
+export async function publishPublicFileBatch(
+  ids: string[],
+  publish: (resourceId: string) => Promise<unknown> = publishPublicFile,
+): Promise<PublishBatchResult> {
+  const remaining = new Set(ids);
+  const published: string[] = [];
+  const alreadyPublic: string[] = [];
+  let failure: PublishBatchResult["failure"] = null;
+  for (const id of remaining) {
+    try {
+      await publish(id);
+      remaining.delete(id);
+      published.push(id);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        remaining.delete(id);
+        alreadyPublic.push(id);
+        continue;
+      }
+      failure = { id, error };
+      break;
+    }
+  }
+  return { published, alreadyPublic, remaining: [...remaining], failure };
 }
 
 export async function unpublishPublicFile(id: string): Promise<void> {

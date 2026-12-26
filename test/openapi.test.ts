@@ -60,6 +60,13 @@ it("OpenAPI contract covers every management API route with explicit role, secur
       )
       .map((r) => r.method + " " + r.path.replace(/:([A-Za-z0-9_]+)/g, "{$1}")),
   );
+  // Hono serves HEAD from a registered GET route. A declared HEAD operation is
+  // valid only when the matching GET route exists.
+  for (const key of declared) {
+    if (!key.startsWith("HEAD ")) continue;
+    const getKey = "GET " + key.slice(5);
+    if (registered.has(getKey)) registered.add(key);
+  }
   assert.deepEqual([...declared].sort(), [...registered].sort());
   const checkRefs = (v: unknown) => {
     if (!v || typeof v !== "object") return;

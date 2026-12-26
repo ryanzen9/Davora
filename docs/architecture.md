@@ -41,7 +41,7 @@ Web 操作复用 DAV 核心。D1 维护用户空间、稳定资源 ID、路径�
 
 - `GET /api/v1/public/files`：分页列出已发布文件的元数据（名称、大小、MIME、创建/修改/发布时间、ETag、元数据和内容 URL）；支持 `limit` 与 `cursor`。
 - `GET /api/v1/public/files/{id}`：读取单个已发布文件的元数据。
-- `GET`/`HEAD /api/v1/public/files/{id}/content`：读取原始字节，支持 `Range`、`If-None-Match`、`If-Modified-Since` 和 `If-Range`；响应为 `attachment`、`nosniff` 与沙箱 CSP，并允许跨域只读访问（`Access-Control-Allow-Origin: *`）。
+- `GET`/`HEAD /api/v1/public/files/{id}/content`：读取原始字节，支持单段 `Range`、`If-None-Match`、`If-Modified-Since` 和 `If-Range`；合法多段 Range 按 RFC 忽略 Range 并返回完整 200，`HEAD` 与 DAV 一致忽略 Range 返回完整长度头部。响应为 `attachment`、`nosniff` 与沙箱 CSP，并允许跨域只读访问（`Access-Control-Allow-Origin: *`）。
 
 公开 ID 独立于内部资源 ID。文件被替换、重命名或移动后保持同一公开 ID 并返回最新元数据/内容；取消发布、删除文件或删除其所在目录后，相关公开地址立即返回 404。发布与取消发布记录到审计事件（`public_file.published` / `public_file.unpublished`），管理接口仅管理员可用。
 

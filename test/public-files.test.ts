@@ -268,6 +268,94 @@ it("admins publish selected files and the public REST API exposes metadata and c
     );
     assert.equal(head.headers.get("Content-Length"), "12");
     assert.equal(await head.text(), "");
+    const headWithRange = await expect(
+      await req(
+        "/public/files/" + encodeURIComponent(share.id) + "/content",
+        "HEAD",
+        undefined,
+        undefined,
+        { Range: "bytes=0-4" },
+      ),
+      200,
+    );
+    assert.equal(headWithRange.headers.get("Content-Length"), "12");
+    assert.equal(headWithRange.headers.get("Content-Range"), null);
+    assert.equal(await headWithRange.text(), "");
+    const multiRange = await expect(
+      await req(
+        "/public/files/" + encodeURIComponent(share.id) + "/content",
+        "GET",
+        undefined,
+        undefined,
+        { Range: "bytes=0-1,3-4" },
+      ),
+      200,
+    );
+    assert.equal(multiRange.headers.get("Content-Range"), null);
+    assert.equal(await multiRange.text(), "hello public");
+    const ifRangeHit = await expect(
+      await req(
+        "/public/files/" + encodeURIComponent(share.id) + "/content",
+        "GET",
+        undefined,
+        undefined,
+        { Range: "bytes=0-4", "If-Range": share.etag },
+      ),
+      206,
+    );
+    assert.equal(await ifRangeHit.text(), "hello");
+    const ifRangeDateHit = await expect(
+      await req(
+        "/public/files/" + encodeURIComponent(share.id) + "/content",
+        "GET",
+        undefined,
+        undefined,
+        {
+          Range: "bytes=0-4",
+          "If-Range": new Date(Date.parse(share.modifiedAt) + 1000).toUTCString(),
+        },
+      ),
+      206,
+    );
+    assert.equal(await ifRangeDateHit.text(), "hello");
+    const ifRangeMiss = await expect(
+      await req(
+        "/public/files/" + encodeURIComponent(share.id) + "/content",
+        "GET",
+        undefined,
+        undefined,
+        { Range: "bytes=0-4", "If-Range": '"old-version"' },
+      ),
+      200,
+    );
+    assert.equal(ifRangeMiss.headers.get("Content-Range"), null);
+    assert.equal(await ifRangeMiss.text(), "hello public");
+    const ifModifiedSinceHit = await expect(
+      await req(
+        "/public/files/" + encodeURIComponent(share.id) + "/content",
+        "GET",
+        undefined,
+        undefined,
+        {
+          "If-Modified-Since": new Date(Date.parse(share.modifiedAt) + 1000).toUTCString(),
+        },
+      ),
+      304,
+    );
+    assert.equal(await ifModifiedSinceHit.text(), "");
+    const ifModifiedSinceMiss = await expect(
+      await req(
+        "/public/files/" + encodeURIComponent(share.id) + "/content",
+        "GET",
+        undefined,
+        undefined,
+        {
+          "If-Modified-Since": new Date(Date.parse(share.modifiedAt) - 1000).toUTCString(),
+        },
+      ),
+      200,
+    );
+    assert.equal(await ifModifiedSinceMiss.text(), "hello public");
     const preflight = await expect(await req("/public/files", "OPTIONS"), 204);
     assert.match(preflight.headers.get("Access-Control-Allow-Methods") ?? "", /GET/);
     await expect(await req("/public/files/missing/content"), 404);
