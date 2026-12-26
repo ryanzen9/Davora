@@ -1,0 +1,52 @@
+name: Distribution tests
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/test-management-https.mjs --compose
+      - run: node scripts/test-management-https.mjs --compose --workerd
+      - run: bash scripts/release/package.sh "$ARCH"
+      - run: bash scripts/release/test-native.sh "$ARCH"
+      - name: Save the tested images for publication
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          docker save "davora-standalone:$ARCH" "davora-workerd:$ARCH" | gzip -1 > "dist/images-$ARCH.tar.gz"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: images-${{ matrix.arch }}
+          path: dist/images-*.tar.gz
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: native-${{ matrix.arch }}
+          path: dist/davora-linux-*.tar.gz
+          compression-level: 0
+          retention-days: 2

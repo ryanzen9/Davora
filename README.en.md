@@ -24,25 +24,43 @@
 | workerd (Beta)           | Running the Worker on your own server | Local D1 and R2 in an isolated volume        |
 | Cloudflare Workers       | Managed hosting without a server      | D1 and private R2 in your Cloudflare account |
 
-### Standalone
+**Release availability** — The commands below require a [stable release](https://github.com/ryanzen9/Davora/releases/latest) with `install.sh` and public GHCR images. Until then, run `docker compose up -d` from the source directory.
 
-From the source directory with Docker Compose installed, run:
+### Standalone · Linux without Docker
 
-```sh
-docker compose up -d
-```
-
-Open https://localhost:8787 and create the administrator. No Cloudflare account is required.
-
-### workerd (Beta)
+Run as a regular user on Linux x86-64 or ARM64 with glibc, libstdc++, OpenSSL, curl, tar and sha256sum. Review the installer before piping it to your shell.
 
 ```sh
-docker compose -f compose.workerd.yml up -d
+curl -fsSL https://github.com/ryanzen9/Davora/releases/latest/download/install.sh | sh
 ```
 
-Open https://localhost:8788. This mode uses experimental workerd services and a separate data volume.
+The installer verifies the archive, runs the bundled Node.js in the foreground and keeps data under `~/.local/share/davora/data`. Open https://localhost:8787 to create your administrator account. Press Ctrl+C to stop. Running the command again starts the latest stable release. Back up before upgrading.
 
-Both modes start on loopback with a persistent self-signed certificate. Verify the fingerprint in the container logs before trusting it. On a remote server, use an SSH tunnel such as `ssh -L 8787:127.0.0.1:8787 user@host`. Keep access private until the first administrator signs in. See the [Compose guide](docs/compose.md) for custom TLS, proxy settings, backups and upgrades.
+### Standalone · Docker
+
+Docker pulls the image and starts a persistent service on https://localhost:8787.
+
+```sh
+docker run -d --pull=always --name davora-standalone --init --restart unless-stopped \
+  --stop-timeout 20 --memory 512m -p 127.0.0.1:8787:8787 \
+  -v davora-standalone-data:/data ghcr.io/ryanzen9/davora-standalone:latest
+```
+
+### workerd · Docker (Beta)
+
+This mode uses local D1 and R2 on a separate volume at https://localhost:8788.
+
+```sh
+docker run -d --pull=always --name davora-workerd --init --restart unless-stopped \
+  --stop-timeout 20 --memory 768m -p 127.0.0.1:8788:8787 \
+  -v davora-workerd-data:/data ghcr.io/ryanzen9/davora-workerd:beta
+```
+
+### First sign-in
+
+Open https://localhost:8787 (8788 for workerd). Check the self-signed certificate fingerprint against startup output or `docker logs davora-standalone` before trusting it. Create the administrator before exposing the service. On a remote server, forward the port with `ssh -L 8787:127.0.0.1:8787 user@host`.
+
+For reproducible deployments, use the digest-pinned Compose files attached to the release. From source, run `docker compose up -d` or `docker compose -f compose.workerd.yml up -d`. See the [Compose guide](docs/compose.md) for custom TLS, proxies, backups and upgrades.
 
 ### Cloudflare Workers
 

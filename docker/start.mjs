@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { constants } from "node:fs";
 import { access, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 const env = process.env;
+const data = env.DAVORA_DATA_DIR || "/data";
 process.umask(0o077);
 async function writable(dir) {
   await mkdir(dir, { recursive: true });
@@ -10,9 +11,9 @@ async function writable(dir) {
 }
 async function configureTls() {
   const custom = env.DAVORA_CUSTOM_TLS;
-  const dir = custom ? "/certs" : "/data/tls";
+  const dir = custom ? "/certs" : data + "/tls";
   if (!custom) {
-    const staging = await mkdtemp("/data/.tls-");
+    const staging = await mkdtemp(data + "/.tls-");
     try {
       await access(dir).catch(async (error) => {
         if (error.code !== "ENOENT") throw error;
@@ -53,25 +54,25 @@ async function configureTls() {
   );
 }
 try {
-  await writable("/data");
+  await writable(data);
   if (env.DAVORA_PROXY_SECRET && env.DAVORA_PROXY_SECRET.length < 32)
     throw Error("DAVORA_PROXY_SECRET must have at least 32 characters");
   await configureTls();
   if (process.argv[2] === "standalone") {
-    await writable("/data/database");
-    await writable("/data/files");
-    env.DAVORA_DB_PATH = "/data/database/davora.sqlite";
-    env.DAVORA_FILES_DIR = "/data/files";
+    await writable(data + "/database");
+    await writable(data + "/files");
+    env.DAVORA_DB_PATH = data + "/database/davora.sqlite";
+    env.DAVORA_FILES_DIR = data + "/files";
     await import("../src/standalone/cli.ts");
   } else if (process.argv[2] === "workerd") {
-    await writable("/data/workerd");
-    env.DAVORA_WORKERD_DATA = "/data/workerd";
+    await writable(data + "/workerd");
+    env.DAVORA_WORKERD_DATA = data + "/workerd";
     await import("../scripts/workerd/start.mjs");
   } else throw Error("Unknown runtime");
 } catch (error) {
   console.error(error);
   console.error(
-    "Startup failed. Check /data permissions (UID 1000) and certificates. For migration failures stop the service, restore the pre-upgrade volume and previous image. See docs/compose.md.",
+    "Startup failed. Check data directory permissions (container UID 1000) and certificates. For migration failures stop the service, restore the pre-upgrade volume and previous image. See docs/compose.md.",
   );
   process.exitCode = 1;
 }
