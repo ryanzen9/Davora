@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - 2026-12-25
+## [0.1.0] - 2026-12-26
 
 ### Features
 
@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add globally scoped file category shortcuts (RYA-18) ([13f48a2](https://github.com/ryanzen9/Davora/commit/13f48a25f4ac858f97c273f4a1521f419bc0747c))
 - **deploy**: Verify instance bindings and migrate D1 before publishing (RYA-21) ([b3976c6](https://github.com/ryanzen9/Davora/commit/b3976c6be2374e78435fa3ca320a39c3af8f9bd9))
 - **observability**: Enable Workers Logs in cf configuration ([4c7035a](https://github.com/ryanzen9/Davora/commit/4c7035a9d0d9527f5e3a977b82a534c361712423))
+- **upload**: Support 64 MiB buffered uploads, quota pre-check and clearer errors (RYA-27) ([7dc41c2](https://github.com/ryanzen9/Davora/commit/7dc41c2434ef42ded156a7b1acf65273f3aaa5a9))
+- **preview**: Add read-only Web file quick preview (RYA-28) ([3c7f961](https://github.com/ryanzen9/Davora/commit/3c7f961549666f8a8c9544ea85e696979ffada0b))
 
 ### Bug Fixes
 
@@ -44,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **gitignore**: Add workspace directory to ignore list ([cd6c298](https://github.com/ryanzen9/Davora/commit/cd6c298ba0262b61bae9befed739796d898f0d96))
 - **deploy**: Disable public fallback for confirmed custom domains (RYA-21) ([5497c4b](https://github.com/ryanzen9/Davora/commit/5497c4b4c42980a297449e54ad98e6f47bc90e1d))
 - **deploy**: Verify local cf login and support protected health checks (RYA-21) ([1828197](https://github.com/ryanzen9/Davora/commit/1828197d44efff70687f8668f9c950c32aadf962))
+- **upload**: Address review findings on buffer budget and conflict guidance (RYA-27) ([2e03b0a](https://github.com/ryanzen9/Davora/commit/2e03b0af7ea14f364f27e684a4a1dd6b37a6f0b4))
+- **preview**: Address review findings on version pinning, media cleanup and reload state (RYA-28) ([6b5327a](https://github.com/ryanzen9/Davora/commit/6b5327a8bf83c838cfc34fb623d7e3cab3f7aed2))
 
 ### Refactoring
 
@@ -56,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **guides**: Document setup, operations and DAV behavior (RYA-23) ([1371cca](https://github.com/ryanzen9/Davora/commit/1371cca172931fef4b9b4d5c4dfd30634eb3a921))
 - **deploy**: Record verified OAuth and Access workflow (RYA-23) ([7948c27](https://github.com/ryanzen9/Davora/commit/7948c27d9f93b7795591b417c0dcc5ca0a5cc2d8))
 - **readme**: Introduce bilingual Davora homepage and local product screenshot (RYA-24) ([0bfbc9f](https://github.com/ryanzen9/Davora/commit/0bfbc9f60b52ec7298416ab73551a1d12a8cfa5f))
+- Add Chinese name 达坞, pronunciation and etymology ([d24ef07](https://github.com/ryanzen9/Davora/commit/d24ef07c848da90e3401460ea0bc3e302b1bee78))
 
 ### Build & CI
 
