@@ -613,10 +613,16 @@ export function FilesPage() {
       <div
         className={cn(
           "grid gap-4 min-w-0 items-start",
-          wide && selectedRow ? "grid-cols-[minmax(0,1fr)_20rem]" : "grid-cols-1",
+          wide && selectedRow
+            ? "grid-cols-[minmax(0,1fr)_clamp(16rem,32cqi,20rem)]"
+            : "grid-cols-1",
         )}
       >
-        <Card ref={listFocusRef} tabIndex={-1} className="workspace-panel min-w-0 gap-3">
+        <Card
+          ref={listFocusRef}
+          tabIndex={-1}
+          className="workspace-panel @container/list min-w-0 gap-3"
+        >
           <CardHeader className="gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -809,7 +815,7 @@ export function FilesPage() {
                 )}
               </Empty>
             ) : (
-              <Table className="@min-[36rem]/workspace:min-w-[570px]">
+              <Table className="@min-[36rem]/list:min-w-[570px]">
                 <TableHeader>
                   {table.getHeaderGroups().map((g) => (
                     <TableRow key={g.id}>
@@ -817,8 +823,9 @@ export function FilesPage() {
                         <TableHead
                           key={h.id}
                           className={cn(
-                            "h-10 px-2 sm:px-4 text-xs font-medium text-muted-foreground",
-                            (i === 1 || i === 3) && "hidden @min-[36rem]/workspace:table-cell",
+                            "h-10 px-2 @min-[28rem]/list:px-4 text-xs font-medium text-muted-foreground",
+                            (i === 1 || i === 3) && "hidden @min-[36rem]/list:table-cell",
+                            i === 2 && "hidden @min-[17rem]/list:table-cell",
                             i === 0 ? "w-[46%]" : "",
                           )}
                         >
@@ -850,8 +857,9 @@ export function FilesPage() {
                             <TableCell
                               key={cell.id}
                               className={cn(
-                                "px-2 sm:px-4 py-0",
-                                (i === 1 || i === 3) && "hidden @min-[36rem]/workspace:table-cell",
+                                "px-2 @min-[28rem]/list:px-4 py-0",
+                                (i === 1 || i === 3) && "hidden @min-[36rem]/list:table-cell",
+                                i === 2 && "hidden @min-[17rem]/list:table-cell",
                                 i === 0 ? "max-w-[150px] sm:max-w-[280px]" : "",
                               )}
                             >
@@ -918,7 +926,7 @@ export function FilesPage() {
           </div>
         </Card>
         {wide && detail && (
-          <Card className="workspace-panel sticky top-4">
+          <Card className="workspace-panel sticky top-4 min-w-0">
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle>Details</CardTitle>
