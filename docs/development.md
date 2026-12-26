@@ -36,6 +36,21 @@ bun run deploy --dry-run
 - 管理接口变更时更新 [OpenAPI](openapi.json)，在 web 目录运行 `bun run generate:api`，提交生成结果。不要手改 schema.d.ts。前端检查包含契约漂移检测、类型、测试和构建。
 - 使用 Conventional Commits，例如 `fix(dav): retain file identity on move`。严禁提交本地证书、令牌、账号或用户文件。远端流程见[部署指南](deployment.md)。
 
+Standalone 模式可在构建前端后直接使用 Node.js 启动（支持分卷目录与 HTTPS 证书）：
+
+```sh
+bun run web:build
+DAVORA_DB_PATH=./data/database/davora.sqlite \
+DAVORA_FILES_DIR=./data/files \
+DAVORA_TLS_CERT=/path/to/cert.pem \
+DAVORA_TLS_KEY=/path/to/key.pem \
+bun run start
+```
+
+默认监听 `127.0.0.1:8787`，可通过 `DAVORA_HOST` 和 `DAVORA_PORT` 修改。若由反向代理终止 TLS，仅在后端端口只允许受控代理访问、代理覆盖客户端传入的 `X-Forwarded-Proto`、`X-Forwarded-Host` 和 `X-Forwarded-For` 时开启 `DAVORA_TRUST_PROXY=1`。
+
+每个实例应独占数据库、对象目录和临时目录。临时目录默认为对象目录下的 `.tmp`，可通过 `DAVORA_TEMP_DIR` 修改。跨卷上传需要在目标卷暂存副本。请将这些私有路径放在静态目录（默认 `web/dist`）之外。
+
 ## 发布
 
 确认根目录 `package.json` 中的 `version` 与待发布版本一致且已合入 `main` 后，对 `main` 推送语义化版本标签：

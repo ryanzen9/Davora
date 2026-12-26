@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun run web:build && cf dev",
+    "start": "node src/standalone/cli.ts",
     "cf-typegen": "cf workers types",
     "typecheck": "bun run cf-typegen && tsc --noEmit",
     "format": "oxfmt --write .",
