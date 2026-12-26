@@ -27,13 +27,18 @@ export const sessions = {
     id: "u-ryan",
     username: "ryan",
     role: "admin",
-    capabilities: { manageUsers: true, manageSystem: true, manageFiles: true },
+    capabilities: { manageUsers: true, manageSystem: true, managePublic: true, manageFiles: true },
   },
   user: {
     id: "u-alex",
     username: "alex",
     role: "user",
-    capabilities: { manageUsers: false, manageSystem: false, manageFiles: true },
+    capabilities: {
+      manageUsers: false,
+      manageSystem: false,
+      managePublic: false,
+      manageFiles: true,
+    },
   },
 } satisfies Record<SessionUser["role"], SessionUser>;
 

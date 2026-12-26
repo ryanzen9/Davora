@@ -23,6 +23,7 @@ export const publicAccount = (account: Pick<WebPrincipal, "id" | "username" | "r
   capabilities: {
     manageUsers: account.role === "admin",
     manageSystem: account.role === "admin",
+    managePublic: account.role === "admin",
     manageFiles: true,
   },
 });

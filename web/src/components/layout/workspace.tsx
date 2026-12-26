@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Cloud,
   FolderOpen,
+  Globe,
   HardDrive,
   Monitor,
   Moon,
@@ -72,9 +73,17 @@ function WorkspaceContent() {
   const { setOpenMobile } = useSidebar();
   const { resolvedTheme: theme, setTheme } = useTheme();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const pageName =
+    pathname === "/users"
+      ? "Users"
+      : pathname === "/system"
+        ? "System"
+        : pathname === "/public"
+          ? "Public"
+          : "Files";
   useEffect(() => {
-    document.title = `Davora | ${pathname === "/users" ? "Users" : pathname === "/system" ? "System" : "Files"}`;
-  }, [pathname]);
+    document.title = `Davora | ${pageName}`;
+  }, [pageName]);
   const [account, setAccount] = useState(false);
   const usageQuery = useQuery({
     queryKey: ["session", session.id, "usage"],
@@ -85,6 +94,12 @@ function WorkspaceContent() {
   const nav = [
     { to: "/files" as const, label: "Files", icon: FolderOpen, show: true },
     { to: "/users" as const, label: "Users", icon: Users, show: session.capabilities.manageUsers },
+    {
+      to: "/public" as const,
+      label: "Public",
+      icon: Globe,
+      show: session.capabilities.managePublic,
+    },
     {
       to: "/system" as const,
       label: "System",
@@ -253,9 +268,7 @@ function WorkspaceContent() {
             <SidebarTrigger />
             <span className="text-sm text-muted-foreground hidden sm:inline">Workspace</span>
             <ChevronRight className="size-3 text-muted-foreground hidden sm:block" />
-            <span className="text-sm font-medium">
-              {pathname === "/users" ? "Users" : pathname === "/system" ? "System" : "Files"}
-            </span>
+            <span className="text-sm font-medium">{pageName}</span>
           </div>
           <div className="flex items-center gap-2">
             <Button

@@ -30,7 +30,8 @@ it("OpenAPI contract covers every management API route with explicit role, secur
       assert.ok(!operationIds.has(op.operationId));
       operationIds.add(op.operationId);
       assert.ok(Array.isArray(op.security));
-      const publicRoute = ["/setup/status", "/setup", "/auth/login"].includes(path);
+      const publicRoute =
+        ["/setup/status", "/setup", "/auth/login"].includes(path) || path.startsWith("/public/");
       assert.equal(op.security.length, publicRoute ? 0 : 1, key);
       assert.equal(
         op["x-required-role"],

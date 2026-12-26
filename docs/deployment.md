@@ -45,7 +45,7 @@ bun run deploy --create
 - 使用 workers.dev 时取消 `DAVORA_CUSTOM_DOMAIN`，`DAVORA_ORIGIN` 填实际 Worker HTTPS 源，不带路径或尾斜线。自定义域名会由 cf 绑定，请保持两个变量对应。
 - D1 名默认等于 Worker 名，桶名默认追加 `-files`。可设置 `DAVORA_DB_NAME`、`DAVORA_BUCKET`。名称限 3–63 个小写字母、数字或中划线，首尾不能为中划线。每个实例独享一对资源。
 - 使用已有资源时，指定真实 `D1_DATABASE_ID`（UUID）、匹配的库名和私有桶名，执行 `bun run deploy`。已有 Worker 必须有单一活动版本，且 DB、FILES 匹配。未指定 UUID 时从活动版本读取。首次配置中断时先核对已建资源，补齐缺失项并显式绑定，切勿删除重建或猜测同名资源。未部署的空 Worker 若无法读取活动版本，请换用全新 Worker 名。
-- 脚本验证目标及 R2 公共域名状态，重建并检查绑定，执行 `cf d1 migrations apply <UUID>` 和 `list`，按序应用 `migrations/` 内 0001–0007 及之后待执行 SQL。确认无待执行项才发布。权限、绑定或迁移报错时先修复原因，已完成的迁移可能已生效。
+- 脚本验证目标及 R2 公共域名状态，重建并检查绑定，执行 `cf d1 migrations apply <UUID>` 和 `list`，按序应用 `migrations/` 内 0001–0008 及之后待执行 SQL。确认无待执行项才发布。权限、绑定或迁移报错时先修复原因，已完成的迁移可能已生效。
 - 发布后依次检查 `/ping` 返回 `pong`、`/api/v1/setup/status` 返回布尔状态、首页含应用入口。若 Access 拦截自动探测或 DNS 尚未生效，脚本会在发布后报错，并不会回滚。保持保护，在获准浏览器中手动验证以上三项。再上传并下载测试文件，用独立 WebDAV 凭据核对字节。独立 workers.dev 实例已验证 CLI 首次部署、Access 服务凭据和重复部署后的数据保留。按钮向导尚未端到端验证。
 
 ## 升级与恢复

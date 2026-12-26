@@ -25,6 +25,9 @@ const UsersPage = lazy(() =>
 const SystemPage = lazy(() =>
   import("@/features/system/system").then((m) => ({ default: m.SystemPage })),
 );
+const PublicPage = lazy(() =>
+  import("@/features/public/public-files").then((m) => ({ default: m.PublicPage })),
+);
 function PageSkeleton() {
   return (
     <div className="flex flex-col gap-4" aria-label="Loading page">
@@ -88,8 +91,22 @@ const systemRoute = createRoute({
     );
   },
 });
+const publicRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/public",
+  component: () => {
+    const { session } = useSession();
+    return session.capabilities.managePublic ? (
+      <Suspense fallback={<PageSkeleton />}>
+        <PublicPage />
+      </Suspense>
+    ) : (
+      <Navigate to="/files" search={{}} replace />
+    );
+  },
+});
 const router = createRouter({
-  routeTree: rootRoute.addChildren([indexRoute, filesRoute, usersRoute, systemRoute]),
+  routeTree: rootRoute.addChildren([indexRoute, filesRoute, usersRoute, systemRoute, publicRoute]),
   defaultNotFoundComponent: () => <Navigate to="/files" search={{}} replace />,
 });
 declare module "@tanstack/react-router" {

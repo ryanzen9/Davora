@@ -10,7 +10,7 @@ const admin: SessionUser = {
   id: "a",
   username: "admin",
   role: "admin",
-  capabilities: { manageUsers: true, manageSystem: true, manageFiles: true },
+  capabilities: { manageUsers: true, manageSystem: true, managePublic: true, manageFiles: true },
 };
 const user: User = {
   id: "u",
@@ -47,7 +47,12 @@ describe("Credential scope and input validation", () => {
       id: "u",
       username: "alex",
       role: "user",
-      capabilities: { manageUsers: false, manageSystem: false, manageFiles: true },
+      capabilities: {
+        manageUsers: false,
+        manageSystem: false,
+        managePublic: false,
+        manageFiles: true,
+      },
     };
     const visible = [roots[1]!, { ...roots[0]!, grantId: "g1", permission: "read" as const }];
     expect(credentialRoots(visible, member)).toEqual(visible);

@@ -35,6 +35,16 @@ Web 操作复用 DAV 核心。D1 维护用户空间、稳定资源 ID、路径�
 | XML      | 64 KiB、256 个节点、16 层                                                                                                                             |
 | 路径与锁 | 路径最多 2048 字符，独占锁最长 3600 秒，可刷新                                                                                                        |
 
+## 公开文件 REST API
+
+管理员在 **Public** 单独菜单中从任意用户空间显式选择文件发布。公开接口不读取浏览器会话，也不暴露内部资源 ID、所有者或目录路径；仅对已发布文件提供元数据和原始内容：
+
+- `GET /api/v1/public/files`：分页列出已发布文件的元数据（名称、大小、MIME、创建/修改/发布时间、ETag、元数据和内容 URL）；支持 `limit` 与 `cursor`。
+- `GET /api/v1/public/files/{id}`：读取单个已发布文件的元数据。
+- `GET`/`HEAD /api/v1/public/files/{id}/content`：读取原始字节，支持 `Range`、`If-None-Match`、`If-Modified-Since` 和 `If-Range`；响应为 `attachment`、`nosniff` 与沙箱 CSP，并允许跨域只读访问（`Access-Control-Allow-Origin: *`）。
+
+公开 ID 独立于内部资源 ID。文件被替换、重命名或移动后保持同一公开 ID 并返回最新元数据/内容；取消发布、删除文件或删除其所在目录后，相关公开地址立即返回 404。发布与取消发布记录到审计事件（`public_file.published` / `public_file.unpublished`），管理接口仅管理员可用。
+
 ## 自有变更历史
 
 `GET /api/sync/changes?path=%2Fdocs&limit=100` 使用同一用户空间的 DAV Basic 认证。跨账户授权不开放此接口。path 为授权范围内的空间路径，默认授权根。limit 为 1–200，默认 100。

@@ -4,6 +4,7 @@ import { validUsername, secretHash } from "./credentials.ts";
 import { hashPassword, verifyPassword, validPassword } from "./passwords.ts";
 import { readObject } from "./admin.ts";
 import { systemAdmin, systemPersonal } from "../api/system.ts";
+import { publicAdmin, publicApi } from "../api/public-files.ts";
 import { resources } from "../api/resources.ts";
 import { grants, roots } from "./grants.ts";
 import { accounts } from "./accounts.ts";
@@ -169,6 +170,10 @@ web.patch("/auth/password", requireWebSession, async (c) => {
   return c.body(null, 204);
 });
 
+// Public read-only routes use no browser session and must be mounted before
+// the root-mounted session middleware below.
+web.route("/public", publicApi);
+
 web.route("/admin", accounts);
 web.route("/admin", adminCredentials);
 web.route("/", personalCredentials);
@@ -180,3 +185,5 @@ web.route("/", resources);
 
 web.route("/admin", systemAdmin);
 web.route("/", systemPersonal);
+
+web.route("/admin", publicAdmin);
