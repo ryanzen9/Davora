@@ -94,7 +94,9 @@ describe("published files table", () => {
     expect(markup).toContain('rel="noopener noreferrer"');
     expect(markup).toContain('aria-label="Open metadata for guide.pdf (opens in a new tab)"');
     expect(markup).toContain('aria-label="Copy metadata URL for guide.pdf"');
-    expect(markup).toContain('aria-label="Copy content URL for guide.pdf"');
+    expect(markup).toMatch(
+      /aria-label="Copy content URL for guide\.pdf"[^>]*>\s*<svg[^>]*\blucide-copy\b/,
+    );
     expect(markup).toContain('aria-label="Unpublish guide.pdf"');
     expect(markup).not.toContain("javascript:");
   });
