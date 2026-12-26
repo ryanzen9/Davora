@@ -127,32 +127,131 @@ export const uploadUrl = (parentId: string, name: string) =>
 function contentHeaders(file: File): Record<string, string> {
   return { "Content-Type": file.type || "application/octet-stream" };
 }
-export type FileRequest = (input: string, init: RequestInit) => Promise<Response>;
-export async function uploadFile(parentId: string, file: File, request: FileRequest = fetch) {
+export type UploadProgress = { loaded: number; total: number };
+export type FileRequest = (
+  input: string,
+  init: RequestInit,
+  onProgress?: (progress: UploadProgress) => void,
+) => Promise<Response>;
+// XHR reports upload progress; fetch does not expose bytes sent for request bodies.
+export const xhrFileRequest: FileRequest = (input, init, onProgress) => {
+  if (typeof XMLHttpRequest === "undefined") return fetch(input, init);
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+    xhr.open(init.method ?? "GET", input, true);
+    xhr.withCredentials = init.credentials === "include";
+    new Headers(init.headers).forEach((value, key) => xhr.setRequestHeader(key, value));
+    let lastProgressAt: number | null = null;
+    xhr.upload.addEventListener("progress", (event) => {
+      if (!onProgress) return;
+      const total = event.lengthComputable && event.total > 0 ? event.total : event.loaded;
+      const now = performance.now();
+      // Throttle UI updates while bytes are in flight, but always emit the final progress.
+      if (event.loaded < total && lastProgressAt !== null && now - lastProgressAt < 100) return;
+      lastProgressAt = now;
+      onProgress({ loaded: event.loaded, total });
+    });
+    xhr.addEventListener("load", () => {
+      if (settled) return;
+      if (xhr.status === 0) {
+        fail(new TypeError("Failed to fetch"));
+        return;
+      }
+      settled = true;
+      const headers = new Headers();
+      for (const line of xhr
+        .getAllResponseHeaders()
+        .trim()
+        .split(/[\r\n]+/)) {
+        const separator = line.indexOf(":");
+        if (separator > 0)
+          headers.append(line.slice(0, separator).trim(), line.slice(separator + 1).trim());
+      }
+      const empty = xhr.status === 204 || xhr.status === 205 || xhr.status === 304;
+      resolve(
+        new Response(empty ? null : xhr.responseText, {
+          status: xhr.status,
+          statusText: xhr.statusText,
+          headers,
+        }),
+      );
+    });
+    xhr.addEventListener("error", () => fail(new TypeError("Failed to fetch")));
+    xhr.addEventListener("timeout", () => fail(new TypeError("Failed to fetch")));
+    xhr.addEventListener("abort", () =>
+      fail(new DOMException("The upload was aborted.", "AbortError")),
+    );
+    xhr.send((init.body ?? null) as XMLHttpRequestBodyInit | null);
+  });
+};
+function progressReporter(file: File, onProgress?: (progress: UploadProgress) => void) {
+  if (!onProgress) return undefined;
+  return (progress: UploadProgress) => {
+    const total = file.size > 0 ? file.size : Math.max(0, progress.total);
+    onProgress({
+      loaded: Math.max(0, Math.min(progress.loaded, total > 0 ? total : progress.loaded)),
+      total,
+    });
+  };
+}
+export async function uploadFile(
+  parentId: string,
+  file: File,
+  request: FileRequest = xhrFileRequest,
+  onProgress?: (progress: UploadProgress) => void,
+) {
   await expectRawOk(
-    await request(uploadUrl(parentId, file.name), {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: contentHeaders(file),
-      body: file,
-    }),
+    await request(
+      uploadUrl(parentId, file.name),
+      {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: contentHeaders(file),
+        body: file,
+      },
+      progressReporter(file, onProgress),
+    ),
   );
 }
-export async function replaceFile(resource: Resource, file: File, request: FileRequest = fetch) {
+export async function replaceFile(
+  resource: Resource,
+  file: File,
+  request: FileRequest = xhrFileRequest,
+  onProgress?: (progress: UploadProgress) => void,
+) {
   await expectRawOk(
-    await request(contentUrl(resource.id), {
-      method: "PUT",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { ...contentHeaders(file), "If-Match": resource.etag },
-      body: file,
-    }),
+    await request(
+      contentUrl(resource.id),
+      {
+        method: "PUT",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { ...contentHeaders(file), "If-Match": resource.etag },
+        body: file,
+      },
+      progressReporter(file, onProgress),
+    ),
   );
 }
 export type UploadBatchResult = {
   uploaded: number;
   failed: { file: File; message: string }[];
+};
+export type UploadFilePhase = "uploading" | "complete" | "error";
+export type UploadFileProgress = {
+  index: number;
+  file: File;
+  phase: UploadFilePhase;
+  loaded: number;
+  total: number;
+  message?: string;
 };
 export async function uploadFiles(
   parentId: string,
@@ -160,17 +259,50 @@ export async function uploadFiles(
   options: {
     request?: FileRequest;
     onFileError?: (file: File, message: string) => void;
+    onFileProgress?: (event: UploadFileProgress) => void;
   } = {},
 ): Promise<UploadBatchResult> {
   let uploaded = 0;
   const failed: { file: File; message: string }[] = [];
-  for (const file of files) {
+  for (const [index, file] of files.entries()) {
+    let loaded = 0;
+    options.onFileProgress?.({
+      index,
+      file,
+      phase: "uploading",
+      loaded,
+      total: file.size,
+    });
     try {
-      await uploadFile(parentId, file, options.request ?? fetch);
+      await uploadFile(parentId, file, options.request ?? xhrFileRequest, (progress) => {
+        loaded = progress.loaded;
+        options.onFileProgress?.({
+          index,
+          file,
+          phase: "uploading",
+          loaded,
+          total: progress.total,
+        });
+      });
       uploaded++;
+      options.onFileProgress?.({
+        index,
+        file,
+        phase: "complete",
+        loaded: file.size,
+        total: file.size,
+      });
     } catch (error) {
       const message = uploadErrorMessage(error, file.name, "create");
       failed.push({ file, message });
+      options.onFileProgress?.({
+        index,
+        file,
+        phase: "error",
+        loaded,
+        total: file.size,
+        message,
+      });
       options.onFileError?.(file, message);
       if (error instanceof ApiError && error.status === 401) break;
     }

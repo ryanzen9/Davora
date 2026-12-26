@@ -83,6 +83,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Empty,
@@ -120,6 +121,14 @@ import {
   resourceQueryKey,
 } from "./files-api";
 import { DestinationPicker } from "./destination-picker";
+import {
+  UploadProgressDialog,
+  applyUploadProgress,
+  createUploadItems,
+  progressPercent,
+  skipWaitingUploads,
+  type UploadItem,
+} from "./upload-progress";
 import { PreviewDialog } from "./preview/PreviewDialog";
 import { shouldIgnoreListSpaceShortcut } from "./preview/shortcuts";
 import { cn } from "cn";
@@ -229,6 +238,11 @@ export function FilesPage() {
     null,
   );
   const [busy, setBusy] = useState(false);
+  const [uploadItems, setUploadItems] = useState<UploadItem[] | null>(null);
+  const [replaceProgress, setReplaceProgress] = useState<{
+    loaded: number;
+    total: number;
+  } | null>(null);
   const busyRef = useRef(false);
   const uploadRef = useRef<HTMLInputElement>(null);
   const query = useQuery({
@@ -289,7 +303,7 @@ export function FilesPage() {
       if (event.code !== "Space" && event.key !== " ") return;
       if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey)
         return;
-      if (preview || edit || deleting || relocate || replacement || busy) return;
+      if (preview || edit || deleting || relocate || replacement || uploadItems || busy) return;
       if (!selectedRow || selectedRow.kind !== "file") return;
       if (shouldIgnoreListSpaceShortcut(event.target)) return;
       event.preventDefault();
@@ -300,7 +314,7 @@ export function FilesPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [busy, deleting, edit, openPreview, preview, relocate, replacement, selectedRow]);
+  }, [busy, deleting, edit, openPreview, preview, relocate, replacement, selectedRow, uploadItems]);
   const detailQuery = useQuery({
     queryKey: [...resourceQueryKey(session.id), "detail", selectedRow?.id],
     queryFn: ({ signal }) => getFile(selectedRow!.id, signal),
@@ -381,6 +395,7 @@ export function FilesPage() {
               disabled: !writable(r) || busy,
               run: () => {
                 setError("");
+                setReplaceProgress(null);
                 setReplacement({ resource: r, file: null });
               },
             },
@@ -566,10 +581,15 @@ export function FilesPage() {
             const files = Array.from(e.target.files ?? []);
             e.target.value = "";
             if (!folderId || !files.length || !editable) return;
+            setUploadItems(createUploadItems(files));
             void mutate(async () => {
               const result = await uploadFiles(folderId, files, {
                 onFileError: (_file, message) => toast.error(message),
-              });
+                onFileProgress: (event) =>
+                  setUploadItems((items) => (items ? applyUploadProgress(items, event) : items)),
+              }).finally(() =>
+                setUploadItems((items) => (items ? skipWaitingUploads(items) : items)),
+              );
               if (result.uploaded)
                 toast.success(
                   `Uploaded ${result.uploaded} of ${files.length} file${files.length === 1 ? "" : "s"}`,
@@ -1149,11 +1169,16 @@ export function FilesPage() {
               e.preventDefault();
               if (!replacement?.file) return;
               const { resource, file } = replacement;
+              setReplaceProgress({ loaded: 0, total: file.size });
               void mutate(
-                () => replaceFile(resource, file),
+                () =>
+                  replaceFile(resource, file, undefined, (progress) =>
+                    setReplaceProgress(progress),
+                  ),
                 "File content replaced",
                 (error) => uploadErrorMessage(error, resource.name, "replace"),
               ).then((ok) => {
+                setReplaceProgress(null);
                 if (ok) setReplacement(null);
               });
             }}
@@ -1168,9 +1193,28 @@ export function FilesPage() {
                 onChange={(e) => {
                   const file = e.target.files?.[0] ?? null;
                   setError("");
+                  setReplaceProgress(null);
                   setReplacement((current) => (current ? { ...current, file } : null));
                 }}
               />
+              {busy && replacement?.file && replaceProgress && (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      {replaceProgress.total > 0 && replaceProgress.loaded >= replaceProgress.total
+                        ? "Processing…"
+                        : "Uploading…"}
+                    </span>
+                    <span className="tabular-nums">
+                      {progressPercent(replaceProgress.loaded, replaceProgress.total)}%
+                    </span>
+                  </div>
+                  <Progress
+                    value={progressPercent(replaceProgress.loaded, replaceProgress.total)}
+                    aria-label={`Replace progress for ${replacement.file.name}`}
+                  />
+                </div>
+              )}
               {error && <FieldDescription role="alert">{error}</FieldDescription>}
             </Field>
             <DialogFooter>
@@ -1189,6 +1233,13 @@ export function FilesPage() {
           </form>
         </DialogContent>
       </Dialog>
+      <UploadProgressDialog
+        items={uploadItems}
+        busy={busy}
+        onClose={() => {
+          if (!busy) setUploadItems(null);
+        }}
+      />
       {preview && (
         <PreviewDialog initialId={preview.id} files={preview.files} onClose={closePreview} />
       )}

@@ -3,6 +3,8 @@ import type { Resource } from "@/lib/api/types";
 import { ApiError } from "@/lib/api/client";
 import {
   type FileRequest,
+  type UploadFileProgress,
+  type UploadProgress,
   categoryOf,
   contentUrl,
   mutationErrorMessage,
@@ -12,6 +14,7 @@ import {
   uploadFile,
   uploadFiles,
   uploadUrl,
+  xhrFileRequest,
 } from "./files-api";
 
 const fileResource: Resource = {
@@ -301,6 +304,155 @@ describe("live files adapter", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("blocked.txt=");
     expect(errors[0]).toContain("storage space");
+  });
+  test("upload reports normalized progress from the transport", async () => {
+    const file = new File(["0123456789"], "progress.txt");
+    const seen: UploadProgress[] = [];
+    const request: FileRequest = async (_url, _init, onProgress) => {
+      onProgress?.({ loaded: 4, total: 10 });
+      onProgress?.({ loaded: 25, total: 10 });
+      return new Response(null, { status: 201 });
+    };
+    await uploadFile("folder-1", file, request, (progress) => seen.push(progress));
+    expect(seen).toEqual([
+      { loaded: 4, total: 10 },
+      { loaded: 10, total: 10 },
+    ]);
+  });
+  test("batch upload reports each file lifecycle with intermediate progress", async () => {
+    const files = [
+      new File(["abc"], "ok.txt", { type: "text/plain" }),
+      new File(["xy"], "blocked.txt", { type: "text/plain" }),
+      new File(["z"], "last.txt", { type: "text/plain" }),
+    ];
+    const events: UploadFileProgress[] = [];
+    const request: FileRequest = async (url, _init, onProgress) => {
+      const name = new URL(String(url), "https://example.test").searchParams.get("name");
+      onProgress?.({ loaded: 1, total: 3 });
+      if (name === "blocked.txt")
+        return Response.json({ error: "Storage quota exceeded" }, { status: 507 });
+      onProgress?.({ loaded: 3, total: 3 });
+      return new Response(null, { status: 201 });
+    };
+    const result = await uploadFiles("folder-1", files, {
+      request,
+      onFileProgress: (event) => events.push(event),
+    });
+    expect(result.uploaded).toBe(2);
+    expect(result.failed).toHaveLength(1);
+    expect(
+      events
+        .filter((event) => event.file === files[0])
+        .map((event) => [event.phase, event.loaded, event.total]),
+    ).toEqual([
+      ["uploading", 0, 3],
+      ["uploading", 1, 3],
+      ["uploading", 3, 3],
+      ["complete", 3, 3],
+    ]);
+    const blocked = events.filter((event) => event.file === files[1]);
+    expect(blocked.map((event) => [event.phase, event.loaded, event.total])).toEqual([
+      ["uploading", 0, 2],
+      ["uploading", 1, 2],
+      ["error", 1, 2],
+    ]);
+    expect(blocked.at(-1)?.message).toContain("blocked.txt:");
+    expect(blocked.at(-1)?.message).toContain("storage space");
+    expect(events.filter((event) => event.file === files[2]).at(-1)?.phase).toBe("complete");
+  });
+  test("xhr transport sends raw bytes, reports progress and maps responses", async () => {
+    class FakeTarget {
+      listeners = new Map<
+        string,
+        ((event: { lengthComputable: boolean; loaded: number; total: number }) => void)[]
+      >();
+      addEventListener(
+        type: string,
+        listener: (event: { lengthComputable: boolean; loaded: number; total: number }) => void,
+      ) {
+        this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+      }
+      emit(type: string, event = { lengthComputable: false, loaded: 0, total: 0 }) {
+        for (const listener of this.listeners.get(type) ?? []) listener(event);
+      }
+    }
+    class FakeXMLHttpRequest {
+      static instances: FakeXMLHttpRequest[] = [];
+      method = "";
+      url = "";
+      async = false;
+      withCredentials = false;
+      headers = new Map<string, string>();
+      upload = new FakeTarget();
+      listeners = new Map<string, (() => void)[]>();
+      responseText = "";
+      status = 0;
+      statusText = "";
+      sent: unknown;
+      constructor() {
+        FakeXMLHttpRequest.instances.push(this);
+      }
+      open(method: string, url: string, async: boolean) {
+        this.method = method;
+        this.url = url;
+        this.async = async;
+      }
+      setRequestHeader(key: string, value: string) {
+        this.headers.set(key.toLowerCase(), value);
+      }
+      addEventListener(type: string, listener: () => void) {
+        this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+      }
+      emit(type: string) {
+        for (const listener of this.listeners.get(type) ?? []) listener();
+      }
+      getAllResponseHeaders() {
+        return "content-type: application/json\r\nx-test: 1\r\n";
+      }
+      send(body: unknown) {
+        this.sent = body;
+      }
+    }
+    const original = globalThis.XMLHttpRequest;
+    (globalThis as { XMLHttpRequest: unknown }).XMLHttpRequest = FakeXMLHttpRequest;
+    try {
+      const file = new File(["hello"], "hello.txt", { type: "text/plain" });
+      const progress: UploadProgress[] = [];
+      const pending = uploadFile("folder-1", file, xhrFileRequest, (event) => progress.push(event));
+      const xhr = FakeXMLHttpRequest.instances.at(-1)!;
+      expect(xhr.method).toBe("POST");
+      expect(xhr.url).toBe(uploadUrl("folder-1", "hello.txt"));
+      expect(xhr.async).toBe(true);
+      expect(xhr.headers.get("content-type")).toBe(file.type);
+      expect(xhr.sent).toBe(file);
+      xhr.upload.emit("progress", { lengthComputable: true, loaded: 2, total: 5 });
+      xhr.upload.emit("progress", { lengthComputable: true, loaded: 3, total: 5 });
+      xhr.upload.emit("progress", { lengthComputable: true, loaded: 9, total: 5 });
+      xhr.status = 201;
+      xhr.statusText = "Created";
+      xhr.emit("load");
+      await pending;
+      expect(progress).toEqual([
+        { loaded: 2, total: 5 },
+        { loaded: 5, total: 5 },
+      ]);
+
+      const stale = replaceFile(fileResource, file, xhrFileRequest);
+      const put = FakeXMLHttpRequest.instances.at(-1)!;
+      expect(put.method).toBe("PUT");
+      expect(put.url).toBe(contentUrl(fileResource.id));
+      expect(put.headers.get("if-match")).toBe(fileResource.etag);
+      put.status = 412;
+      put.responseText = JSON.stringify({ error: "Request precondition failed" });
+      put.emit("load");
+      await expect(stale).rejects.toBeInstanceOf(ApiError);
+
+      const offline = uploadFile("folder-1", file, xhrFileRequest);
+      FakeXMLHttpRequest.instances.at(-1)!.emit("error");
+      await expect(offline).rejects.toBeInstanceOf(TypeError);
+    } finally {
+      (globalThis as { XMLHttpRequest: unknown }).XMLHttpRequest = original;
+    }
   });
   test("batch upload stops after an expired session", async () => {
     const files = ["one.txt", "two.txt"].map((name) => new File(["x"], name));
