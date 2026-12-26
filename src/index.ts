@@ -12,6 +12,19 @@ export function createApp() {
   const app = new Hono<AppEnv>();
 
   app.get("/ping", (c) => c.text("pong"));
+  app.get("/api/ready", async (c) => {
+    c.header("Cache-Control", "no-store");
+    try {
+      const { db, files } = getRuntime(c);
+      await Promise.all([
+        db.prepare("SELECT 1 FROM instance_setup LIMIT 1").first(),
+        files.probe(),
+      ]);
+      return c.text("ready");
+    } catch {
+      return c.text("unavailable", 503);
+    }
+  });
   app.route("/api/admin", admin);
   app.route("/api/v1", web);
   app.get("/api/sync/changes", handleChanges);

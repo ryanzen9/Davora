@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import https from "node:https";
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,6 +13,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 // TLS validation is disabled only for this loopback self-signed test request.
 const state = await mkdtemp(join(tmpdir(), "davora-management-https-"));
 const workerd = process.argv.includes("--workerd");
+const compose = process.argv.includes("--compose");
+const project = "davora-test-" + randomUUID();
 const cli = resolve("node_modules/cf/bin/cf");
 let child,
   logs = "";
@@ -68,7 +71,33 @@ function checked(response, status, label) {
   return response;
 }
 const cookie = (r) => r.headers["set-cookie"][0].split(";")[0];
-if (workerd) {
+function composeCommand(...args) {
+  // Never use the operator's configured data mounts or project for destructive test cleanup.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !key.startsWith("DAVORA_") && !key.startsWith("COMPOSE_"),
+    ),
+  );
+  env[workerd ? "DAVORA_WORKERD_IMAGE" : "DAVORA_STANDALONE_IMAGE"] = workerd
+    ? "davora-workerd:test"
+    : "davora-standalone:test";
+  env[workerd ? "DAVORA_WORKERD_PORT" : "DAVORA_STANDALONE_PORT"] = String(port);
+  execFileSync(
+    "docker",
+    [
+      "compose",
+      "--env-file",
+      "/dev/null",
+      "-p",
+      project,
+      "-f",
+      workerd ? "compose.workerd.yml" : "compose.yml",
+      ...args,
+    ],
+    { env, stdio: "inherit", timeout: args[0] === "build" ? 900000 : 120000 },
+  );
+}
+if (workerd && !compose) {
   config.DAVORA_WORKERD_DATA = join(state, "data");
   config.DAVORA_TLS_CERT = join(state, "cert.pem");
   config.DAVORA_TLS_KEY = join(state, "key.pem");
@@ -91,6 +120,22 @@ if (workerd) {
   ]);
 }
 async function start() {
+  if (compose) {
+    composeCommand(
+      "up",
+      "-d",
+      "--pull",
+      "never",
+      "--no-build",
+      "--force-recreate",
+      "--wait",
+      "--wait-timeout",
+      "60",
+    );
+    checked(await call("GET", "/api/ready"), 200, "storage readiness");
+    assert.equal((await call("GET", "/ping")).body, "pong");
+    return;
+  }
   if (!workerd) {
     const migrate = spawnSync("bun", ["run", "db:local", "--persist-to", state], {
       env: config,
@@ -153,6 +198,7 @@ async function stopWorkerd() {
   }
 }
 try {
+  if (compose) composeCommand("build");
   await start();
   // Static frontend routes share the HTTPS origin; never intercept API or DAV.
   for (const path of ["/", "/files", "/users", "/public", "/system"]) {
@@ -188,6 +234,20 @@ try {
     checked(await call("GET", api + "/setup/status"), 200, "setup status").body.initialized,
     false,
   );
+  if (compose) {
+    checked(
+      await call("POST", api + "/setup", {
+        data: { username: "intruder", password },
+        headers: {
+          Origin: "https://other.test",
+          "X-Forwarded-Host": "other.test",
+          "X-Forwarded-Proto": "https",
+        },
+      }),
+      403,
+      "forged proxy origin",
+    );
+  }
   const admin = cookie(
     checked(
       await call("POST", api + "/setup", { data: { username: "admin", password } }),
@@ -300,6 +360,33 @@ try {
   );
   const options = checked(await call("OPTIONS", "/dav/", { basic }), 200, "DAV capability");
   assert.equal(options.headers.dav, "1, 2");
+  if (compose) {
+    checked(
+      await call("PROPFIND", "/dav/Docs/", { basic, headers: { Depth: "1" } }),
+      207,
+      "DAV listing",
+    );
+    const file = "/dav/Docs/test.txt",
+      copy = "/dav/Docs/copy.txt",
+      moved = "/dav/Docs/moved.txt";
+    const external = await call("COPY", file, {
+      basic,
+      headers: { Destination: "https://other.test" + copy, "X-Forwarded-Host": "other.test" },
+    });
+    checked(external, 400, "reject external Destination");
+    checked(
+      await call("COPY", file, { basic, headers: { Destination: origin + copy } }),
+      201,
+      "DAV copy",
+    );
+    checked(
+      await call("MOVE", copy, { basic, headers: { Destination: origin + moved } }),
+      201,
+      "DAV move",
+    );
+    assert.equal((await call("GET", moved, { basic })).body, "original");
+    checked(await call("DELETE", moved, { basic }), 204, "clean up moved copy");
+  }
   const lockBody =
     '<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype><D:owner><D:href>urn:fixture:finder</D:href></D:owner></D:lockinfo>';
   const lock = checked(
@@ -375,8 +462,9 @@ try {
     201,
     "grant",
   ).body.grant;
-  if (workerd) {
-    await stopWorkerd();
+  if (workerd || compose) {
+    if (compose) https.globalAgent.destroy();
+    if (!compose) await stopWorkerd();
     await start();
     assert.equal(
       checked(await call("GET", "/dav/Docs/test.txt", { basic }), 200, "persistent DAV file").body,
@@ -538,7 +626,7 @@ try {
   checked(await call("GET", "/dav/Docs/test.txt", { basic }), 401, "revoked DAV credential");
   checked(await call("POST", api + "/auth/logout", { session: own }), 204, "logout");
   checked(await call("GET", api + "/auth/me", { session: own }), 401, "revoked web session");
-  if (workerd && !process.env.DAVORA_TEST_WORKERD_IMAGE) {
+  if (!compose && workerd && !process.env.DAVORA_TEST_WORKERD_IMAGE) {
     await stopWorkerd();
     const output = ".cloudflare/output/v1/workers/default";
     const root = join(state, output);
@@ -565,7 +653,8 @@ try {
   process.exitCode = 1;
 } finally {
   try {
-    if (workerd) await stopWorkerd();
+    if (compose) composeCommand("down", "-v");
+    else if (workerd) await stopWorkerd();
     else if (child && child.exitCode === null && child.signalCode === null) {
       await terminate(child, 5000, { group: true, signalGroup: true });
     }

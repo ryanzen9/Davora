@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createSecureContext } from "node:tls";
 import { createInterface } from "node:readline";
+import { connectionIp } from "../../src/runtime/proxy.ts";
 import { readD1Migrations } from "../../src/storage/migrations.ts";
 import { terminate } from "./stop.mjs";
 
@@ -69,9 +70,11 @@ async function migrate() {
 
 function proxy(port) {
   const server = https.createServer(tls, (req, res) => {
+    const clientIp = connectionIp(req, env.DAVORA_PROXY_SECRET);
+    if (!clientIp) return res.writeHead(403, { Connection: "close" }).end();
     const headers = {
       ...req.headers,
-      "cf-connecting-ip": req.socket.remoteAddress,
+      "cf-connecting-ip": clientIp,
       "x-davora-gateway": gateway,
     };
     delete headers.connection;

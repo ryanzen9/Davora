@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { setTimeout as delay } from "node:timers/promises";
+import { connectionIp } from "../runtime/proxy.ts";
 import { createApp } from "../index.ts";
 import type { CloudflareBindings } from "../runtime/cloudflare.ts";
 import { runMaintenance as runSharedMaintenance } from "../runtime/maintenance.ts";
@@ -33,6 +34,7 @@ export interface StandaloneServerOptions {
   migrationTarget?: number;
   adminToken?: string;
   trustProxy?: boolean;
+  proxySecret?: string;
   tls?: StandaloneTlsOptions;
   maintenanceSchedule?: boolean;
   shutdownGraceMs?: number;
@@ -119,7 +121,7 @@ function requestToWebStream(req: IncomingMessage): ReadableStream<Uint8Array> {
   );
 }
 
-function buildWebRequest(req: IncomingMessage, tls: boolean): Request {
+function buildWebRequest(req: IncomingMessage, tls: boolean, remoteAddress: string): Request {
   const protocol = tls ? "https:" : "http:";
   const host = req.headers.host || "127.0.0.1";
   const url = `${protocol}//${host}${req.url || "/"}`;
@@ -140,7 +142,7 @@ function buildWebRequest(req: IncomingMessage, tls: boolean): Request {
   }
   const request = new Request(url, init);
   attachConnectionMeta(request, {
-    remoteAddress: req.socket.remoteAddress,
+    remoteAddress,
     tls,
   });
   return request;
@@ -282,7 +284,7 @@ export async function createStandaloneServer(
     db: sqliteDb,
     files: diskFiles,
     adminToken: options.adminToken,
-    trustProxy: options.trustProxy,
+    trustProxy: !options.proxySecret && options.trustProxy,
   });
   const app = createApp();
   const activeRequests = new Set<Promise<void>>();
@@ -312,11 +314,16 @@ export async function createStandaloneServer(
   };
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const clientIp = connectionIp(req, options.proxySecret);
+    if (!clientIp) {
+      res.writeHead(403, { Connection: "close" }).end();
+      return;
+    }
     let response: Response;
     let request: Request | undefined;
     try {
       const rawPathname = (req.url || "/").split("?", 1)[0]!.split("#", 1)[0]!;
-      request = buildWebRequest(req, tlsEnabled);
+      request = buildWebRequest(req, tlsEnabled, clientIp);
       const pathname = new URL(request.url).pathname;
       if (staticReal && !isWorkerFirstPath(pathname)) {
         const staticResponse = await serveStaticOrSpa(staticReal, request.method, rawPathname);

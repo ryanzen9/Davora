@@ -16,11 +16,41 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-242424" alt="MIT License" /></a>
 </p>
 
+## 选择部署方式
+
+| 模式               | 适用场景                  | 数据位置                              |
+| ------------------ | ------------------------- | ------------------------------------- |
+| Standalone（推荐） | NAS、家庭服务器或 VPS     | 本机 SQLite 和磁盘文件                |
+| workerd（Beta）    | 在自己的服务器运行 Worker | 独立卷中的本地 D1 和 R2               |
+| Cloudflare Workers | 无需维护服务器            | 你的 Cloudflare 账户中的 D1 和私有 R2 |
+
+### Standalone
+
+只需安装 Docker 和 Compose，在源码根目录执行以下命令。
+
+```sh
+docker compose up -d
+```
+
+打开 https://localhost:8787 创建管理员。无需 Cloudflare 账号。
+
+### workerd（Beta）
+
+```sh
+docker compose -f compose.workerd.yml up -d
+```
+
+打开 https://localhost:8788 。此模式使用 workerd 的实验性服务，数据卷与 Standalone 相互独立。
+
+两种模式默认只监听本机，首次启动会生成并保存自签名证书。信任前请核对容器日志中的指纹。远程服务器可先用 `ssh -L 8787:127.0.0.1:8787 user@host` 建立隧道。创建管理员后再开放外部访问。自有证书、反向代理、备份与升级见 [Compose 指南](docs/compose.md)。
+
+### Cloudflare Workers
+
+先启用 R2、限制首次访问，再按[部署指南](docs/deployment.md)配置构建命令和 D1 迁移。确认配置后使用下方按钮部署。
+
 <p align="center">
   <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" /></a>
 </p>
-
-**部署前**请先启用 R2、限制首次访问，并按[部署指南](docs/deployment.md)修改构建和部署命令。也可以通过 CLI 运行 `bun run deploy --dry-run` 本地预演。
 
 ![达坞 Davora 文件管理界面，展示示例目录、文件和分类卡片](docs/assets/files.png)
 

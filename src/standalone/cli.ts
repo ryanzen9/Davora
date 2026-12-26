@@ -31,6 +31,7 @@ const server = await createStandaloneServer({
   tempDir: process.env.DAVORA_TEMP_DIR || undefined,
   staticDir: process.env.DAVORA_STATIC_DIR ?? "./web/dist",
   adminToken: process.env.DAVORA_ADMIN_TOKEN || undefined,
+  proxySecret: process.env.DAVORA_PROXY_SECRET,
   trustProxy: process.env.DAVORA_TRUST_PROXY === "1" || process.env.DAVORA_TRUST_PROXY === "true",
   tls: readTlsOptions(),
 });
