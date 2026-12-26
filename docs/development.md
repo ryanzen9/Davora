@@ -51,6 +51,8 @@ bun run start
 
 每个实例应独占数据库、对象目录和临时目录。临时目录默认为对象目录下的 `.tmp`，可通过 `DAVORA_TEMP_DIR` 修改。跨卷上传需要在目标卷暂存副本。请将这些私有路径放在静态目录（默认 `web/dist`）之外。
 
+workerd 自托管（Beta）使用同一份 Worker 构建产物。运行 `bun run test:workerd` 可验证真实 HTTPS、D1、R2 和重启持久化。配置及恢复流程见 [workerd 自托管指南](workerd.md)。
+
 ## 发布
 
 确认根目录 `package.json` 中的 `version` 与待发布版本一致且已合入 `main` 后，对 `main` 推送语义化版本标签：

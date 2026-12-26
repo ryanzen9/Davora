@@ -26,6 +26,7 @@ jobs:
       - run: bun run check
       - run: bun run deploy --dry-run
       - run: node scripts/test-management-https.mjs
+      - run: node scripts/test-management-https.mjs --workerd
 
   web-check:
     runs-on: ubuntu-latest
