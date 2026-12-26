@@ -1,0 +1,30 @@
+name: davora-workerd
+services:
+  davora:
+    image: ${DAVORA_WORKERD_IMAGE:-ghcr.io/ryanzen9/davora-workerd:0.1.0}
+    pull_policy: ${DAVORA_PULL_POLICY:-never}
+    build:
+      context: .
+      target: workerd
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    mem_limit: ${DAVORA_WORKERD_MEMORY:-768m}
+    ports:
+      - "${DAVORA_BIND:-127.0.0.1}:${DAVORA_WORKERD_PORT:-8788}:8787"
+    environment:
+      DAVORA_PROXY_SECRET: "${DAVORA_PROXY_SECRET:-}"
+      DAVORA_CUSTOM_TLS: "${DAVORA_CERT_DIR:-}"
+      WORKERD_ISOLATE_MEMORY_MB: "${WORKERD_ISOLATE_MEMORY_MB:-256}"
+    volumes:
+      - "${DAVORA_WORKERD_DATA:-workerd-data}:/data"
+      - "${DAVORA_CERT_DIR:-empty-certs}:/certs:ro"
+    healthcheck:
+      test: ["CMD", "node", "docker/health.mjs"]
+      interval: 15s
+      start_period: 20s
+      timeout: 5s
+      retries: 3
+volumes:
+  workerd-data:
+  empty-certs:

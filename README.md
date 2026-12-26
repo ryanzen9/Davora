@@ -22,6 +22,8 @@
 
 **部署前**请先启用 R2、限制首次访问，并按[部署指南](docs/deployment.md)修改构建和部署命令。也可以通过 CLI 运行 `bun run deploy --dry-run` 本地预演。
 
+**Docker 自托管**：在源码目录运行 `docker compose up -d`，访问 https://localhost:8787 。首次设置信任证书、workerd Beta 和备份恢复见 [Compose 指南](docs/compose.md)。
+
 ![达坞 Davora 文件管理界面，展示示例目录、文件和分类卡片](docs/assets/files.png)
 
 ## 一个空间，两种访问方式

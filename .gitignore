@@ -5,6 +5,7 @@ coverage/
 .cloudflare/
 .dev.vars*
 .env*
+!.env.example
 .DS_Store
 
 # Local frontend review artifacts

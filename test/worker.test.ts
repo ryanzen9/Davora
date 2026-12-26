@@ -30,3 +30,27 @@ it("can read and write both local bindings", async () => {
     await dispose();
   }
 });
+
+it("separates liveness from metadata and object readiness without exposing errors", async () => {
+  const { env, dispose } = await createTestEnv();
+  try {
+    const ready = (bindings: Env) => app.request("/api/ready", {}, bindings);
+    assert.equal((await ready(env)).status, 503);
+    await env.DB.exec("CREATE TABLE instance_setup(id TEXT)");
+    assert.equal((await ready(env)).status, 200);
+    const unavailable = {
+      ...env,
+      FILES: {
+        async list() {
+          throw Error("private detail");
+        },
+      },
+    } as unknown as Env;
+    assert.equal((await app.request("/ping", {}, unavailable)).status, 200);
+    const degraded = await ready(unavailable);
+    assert.equal(degraded.status, 503);
+    assert.equal(await degraded.text(), "unavailable");
+  } finally {
+    await dispose();
+  }
+});

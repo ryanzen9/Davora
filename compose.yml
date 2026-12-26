@@ -1,0 +1,29 @@
+name: davora-standalone
+services:
+  davora:
+    image: ${DAVORA_STANDALONE_IMAGE:-ghcr.io/ryanzen9/davora-standalone:0.1.0}
+    pull_policy: ${DAVORA_PULL_POLICY:-never}
+    build:
+      context: .
+      target: standalone
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    mem_limit: ${DAVORA_STANDALONE_MEMORY:-512m}
+    ports:
+      - "${DAVORA_BIND:-127.0.0.1}:${DAVORA_STANDALONE_PORT:-8787}:8787"
+    environment:
+      DAVORA_PROXY_SECRET: "${DAVORA_PROXY_SECRET:-}"
+      DAVORA_CUSTOM_TLS: "${DAVORA_CERT_DIR:-}"
+    volumes:
+      - "${DAVORA_STANDALONE_DATA:-standalone-data}:/data"
+      - "${DAVORA_CERT_DIR:-empty-certs}:/certs:ro"
+    healthcheck:
+      test: ["CMD", "node", "docker/health.mjs"]
+      interval: 15s
+      start_period: 20s
+      timeout: 5s
+      retries: 3
+volumes:
+  standalone-data:
+  empty-certs:

@@ -22,6 +22,8 @@
 
 **Before deploying**, enable R2, restrict first access and override the build and deploy commands in the [deployment guide](docs/deployment.en.md). For a local CLI rehearsal, run `bun run deploy --dry-run`.
 
+**Self-host with Docker** using `docker compose up -d` from the source directory. Open https://localhost:8787 and follow the [Compose guide (Chinese)](docs/compose.md) for certificate trust, workerd Beta and backups.
+
 ![Davora (达坞) file manager showing sample folders, files and category cards](docs/assets/files.png)
 
 ## One workspace, two ways to connect
