@@ -95,6 +95,7 @@ import {
 import {
   Sheet,
   SheetContent,
+  SheetClose,
   SheetHeader,
   SheetTitle,
   SheetDescription,
@@ -516,10 +517,10 @@ export function FilesPage() {
     getRowId: (r) => r.id,
   });
   const detail = selected ? (
-    <ResourceDetails resource={selected} actions={actions(selected)} />
+    <ResourceDetails resource={selected} actions={actions(selected)} wide={wide} />
   ) : (
     selectedRow && (
-      <CardContent className="flex flex-col gap-3 py-4">
+      <div className="py-4">
         {detailQuery.isError ? (
           <p role="alert" className="text-sm text-destructive">
             {errorMessage(detailQuery.error)}
@@ -527,7 +528,7 @@ export function FilesPage() {
         ) : (
           <Skeleton className="h-40" />
         )}
-      </CardContent>
+      </div>
     )
   );
   return (
@@ -940,7 +941,7 @@ export function FilesPage() {
                 </Button>
               </div>
             </CardHeader>
-            {detail}
+            <CardContent>{detail}</CardContent>
           </Card>
         )}
       </div>
@@ -951,12 +952,21 @@ export function FilesPage() {
             if (!v) setSelectedId(null);
           }}
         >
-          <SheetContent side="bottom" className="max-h-[85vh] overflow-y-auto rounded-t-2xl">
-            <SheetHeader>
-              <SheetTitle>Details</SheetTitle>
+          <SheetContent
+            side="bottom"
+            showCloseButton={false}
+            className="max-h-[85dvh] gap-0 rounded-t-2xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
+          >
+            <SheetHeader className="shrink-0 flex-row items-center justify-between px-0 py-2">
+              <SheetTitle className="font-semibold">Details</SheetTitle>
+              <SheetClose asChild>
+                <Button variant="ghost" size="icon" aria-label="Close details">
+                  <X />
+                </Button>
+              </SheetClose>
               <SheetDescription className="sr-only">{selectedRow?.name}</SheetDescription>
             </SheetHeader>
-            {detail}
+            <div className="min-h-0 overflow-y-auto overscroll-contain">{detail}</div>
           </SheetContent>
         </Sheet>
       )}
@@ -1247,45 +1257,60 @@ export function FilesPage() {
     </section>
   );
 }
-function ResourceDetails({ resource: r, actions }: { resource: Resource; actions: Action[] }) {
+function ResourceDetails({
+  resource: r,
+  actions,
+  wide,
+}: {
+  resource: Resource;
+  actions: Action[];
+  wide: boolean;
+}) {
   const Icon = itemIcon(r);
+  const shortcuts = wide
+    ? ["Preview", "Download", "Rename", "Open folder", "Open containing folder"]
+    : r.kind === "file"
+      ? ["Preview", "Download"]
+      : ["Open folder", "Rename"];
   return (
-    <CardContent className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4 md:gap-5">
       <div className="flex items-center gap-3">
-        <div className="grid size-14 shrink-0 place-items-center rounded-xl bg-muted">
-          <Icon className="size-7" />
+        <div className="grid size-12 shrink-0 place-items-center rounded-xl bg-muted md:size-14">
+          <Icon className="size-6 md:size-7" />
         </div>
         <div className="min-w-0">
-          <p className="break-words font-semibold">{r.name}</p>
-          <p className="mt-1 text-xs text-muted-foreground">{typeName(r)}</p>
+          <p className="font-semibold [overflow-wrap:anywhere]">{r.name}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span className="[overflow-wrap:anywhere]">{typeName(r)}</span>
+            <Badge variant="secondary" className="font-normal">
+              {r.permission === "write" ? "Read & write" : "Read only"}
+            </Badge>
+          </div>
         </div>
       </div>
-      <Badge variant="secondary" className="w-fit">
-        {r.permission === "write" ? "Read & write" : "Read only"}
-      </Badge>
-      <dl className="flex flex-col gap-4 text-sm">
+      <dl className="flex flex-col gap-3 text-sm tabular-nums max-md:border-y max-md:py-4 md:gap-4">
         {[
           ["Location", r.path],
           ["Size", r.kind === "directory" ? "—" : formatBytes(r.size)],
           ["Created", formatDate(r.createdAt)],
           ["Modified", formatDate(r.modifiedAt)],
         ].map(([key, value]) => (
-          <div key={key} className="flex flex-col gap-1">
+          <div
+            key={key}
+            className="grid grid-cols-[5rem_minmax(0,1fr)] gap-3 max-md:items-baseline md:flex md:flex-col md:gap-1"
+          >
             <dt className="text-xs text-muted-foreground">{key}</dt>
-            <dd className="break-words">{value}</dd>
+            <dd className="min-w-0 [overflow-wrap:anywhere] max-md:text-right">{value}</dd>
           </div>
         ))}
       </dl>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex gap-2 md:flex-wrap">
         {actions
-          .filter((a) =>
-            ["Preview", "Download", "Rename", "Open folder", "Open containing folder"].includes(
-              a.label,
-            ),
-          )
+          .filter((a) => shortcuts.includes(a.label))
           .map((a) => (
             <Button
               key={a.label}
+              className="max-md:flex-1 max-[23rem]:[&_svg]:hidden"
               variant="outline"
               disabled={a.disabled}
               onClick={() => a.run(null)}
@@ -1296,6 +1321,6 @@ function ResourceDetails({ resource: r, actions }: { resource: Resource; actions
           ))}
         <ActionMenus actions={actions} label={r.name} triggerId={r.id} />
       </div>
-    </CardContent>
+    </div>
   );
 }
