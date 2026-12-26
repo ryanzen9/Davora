@@ -1,7 +1,7 @@
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { fileURLToPath, URL as NodeURL } from "node:url";
+import { migrationNames, migrationsDir as defaultMigrationsDir } from "./migrations.ts";
 import type { DatabaseResult, DatabaseStatement, MetadataDatabase } from "./types.ts";
 
 export interface SqliteDatabase extends MetadataDatabase {
@@ -142,14 +142,11 @@ export function applySqliteMigrations(
   options: MigrationOptions = {},
 ): MigrationSummary {
   const raw = db instanceof DatabaseSync ? db : db.raw;
-  const migrationsDir =
-    options.migrationsDir ?? fileURLToPath(new NodeURL("../../migrations", import.meta.url));
+  const migrationsDir = options.migrationsDir ?? defaultMigrationsDir;
   raw.exec(
     "CREATE TABLE IF NOT EXISTS davora_migrations (name TEXT PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL);",
   );
-  const allFiles = readdirSync(migrationsDir)
-    .filter((name) => /^\d{4}_.+\.sql$/.test(name))
-    .sort();
+  const allFiles = migrationNames(migrationsDir);
   const selected = options.through === undefined ? allFiles : allFiles.slice(0, options.through);
   const appliedRows = raw.prepare("SELECT name FROM davora_migrations ORDER BY name").all() as {
     name: string;

@@ -1,3 +1,4 @@
+import { terminate } from "./workerd/stop.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -147,9 +148,8 @@ async function start() {
 }
 async function stopWorkerd() {
   if (child && child.exitCode === null && child.signalCode === null) {
-    const exited = new Promise((resolve) => child.once("exit", resolve));
-    child.kill("SIGTERM");
-    assert.equal(await exited, 0, "workerd shutdown");
+    await terminate(child, 12000, { group: true });
+    assert.equal(child.exitCode, 0, "workerd shutdown: " + child.signalCode);
   }
 }
 try {
@@ -564,19 +564,15 @@ try {
   console.error(logs);
   process.exitCode = 1;
 } finally {
-  if (workerd) await stopWorkerd();
-  else if (child && child.exitCode === null) {
-    try {
-      if (process.platform === "win32") child.kill();
-      else process.kill(-child.pid, "SIGTERM");
-    } catch {}
-    await Promise.race([new Promise((res) => child.once("exit", res)), sleep(5000)]);
-    if (child.exitCode === null) {
-      try {
-        if (process.platform === "win32") child.kill("SIGKILL");
-        else process.kill(-child.pid, "SIGKILL");
-      } catch {}
+  try {
+    if (workerd) await stopWorkerd();
+    else if (child && child.exitCode === null && child.signalCode === null) {
+      await terminate(child, 5000, { group: true, signalGroup: true });
     }
+  } catch (error) {
+    console.error("HTTPS test shutdown failed", error);
+    process.exitCode = 1;
+  } finally {
+    await rm(state, { recursive: true, force: true });
   }
-  await rm(state, { recursive: true, force: true });
 }

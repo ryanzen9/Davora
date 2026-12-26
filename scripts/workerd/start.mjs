@@ -1,15 +1,22 @@
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createSecureContext } from "node:tls";
 import { createInterface } from "node:readline";
+import { readD1Migrations } from "../../src/storage/migrations.ts";
+import { terminate } from "./stop.mjs";
 
 const env = process.env;
+if (!env.DAVORA_TLS_CERT || !env.DAVORA_TLS_KEY)
+  throw Error("Both DAVORA_TLS_CERT and DAVORA_TLS_KEY must be set together");
+const port = Number(env.DAVORA_PORT || 8787);
+if (!Number.isInteger(port) || port < 0 || port > 65535)
+  throw Error("Invalid DAVORA_PORT: " + env.DAVORA_PORT);
 const binary = resolve("node_modules/.bin/workerd");
 const output = ".cloudflare/output/v1/workers/default";
 const source = JSON.parse(await readFile(join(output, "worker.config.json"), "utf8"));
@@ -38,15 +45,7 @@ const bundle = join(root, "bundle");
 const config = join(root, "worker.config.json");
 
 async function migrate() {
-  const migrations = [];
-  for (const name of (await readdir("migrations")).filter((n) => /^\d+.*\.sql$/.test(n)).sort()) {
-    const sql = await readFile(join("migrations", name), "utf8");
-    const statements = sql
-      .split(sql.includes("-- davora-statement") ? "-- davora-statement" : ";")
-      .map((s) => s.trim())
-      .filter((s) => s.replace(/--[^\n]*/g, "").trim());
-    migrations.push({ name, statements });
-  }
+  const migrations = readD1Migrations();
   await mkdir(bundle, { recursive: true });
   await writeFile(
     config,
@@ -58,9 +57,13 @@ async function migrate() {
     }),
   );
   await writeFile(join(bundle, "statements.js"), "export default " + JSON.stringify(migrations));
-  await cp("scripts/workerd/migrate.mjs", join(bundle, "index.js"));
+  await cp(new URL("./migrate.mjs", import.meta.url), join(bundle, "index.js"));
   // A separate invocation with no HTTP listener, using the service's exact bindings and volume.
-  execFileSync(binary, ["test", ...args, build], options);
+  if (stopping) return;
+  child = spawn(binary, ["test", ...args, build], options);
+  const [code] = await once(child, "exit");
+  if (code !== 0 && !stopping) throw Error("workerd migrations failed");
+  child = undefined;
   await rm(join(bundle, "statements.js"));
 }
 
@@ -97,49 +100,60 @@ function proxy(port) {
   return server;
 }
 
-let child, server;
-try {
+let child, server, shutdown;
+let stopping = false;
+async function close() {
+  if (server) {
+    const timer = setTimeout(() => server.closeAllConnections(), 5000);
+    await new Promise((resolve) => server.close(resolve));
+    clearTimeout(timer);
+  }
+  await terminate(child, 5000);
+}
+function stop() {
+  stopping = true;
+  shutdown ??= close();
+}
+process.on("SIGTERM", stop);
+process.on("SIGINT", stop);
+
+async function run() {
   await mkdir(state, { recursive: true, mode: 0o700 });
   await migrate();
+  if (stopping) return;
   await cp(join(output, "assets"), join(root, "assets"), { recursive: true });
   await cp(join(output, "bundle/index.js"), join(bundle, "worker.js"));
-  await cp("scripts/workerd/gateway.mjs", join(bundle, "index.js"));
+  await cp(new URL("./gateway.mjs", import.meta.url), join(bundle, "index.js"));
   source.env.DAVORA_GATEWAY = { type: "secret" };
   await writeFile(config, JSON.stringify(source));
+  if (stopping) return;
   child = spawn(binary, ["serve", ...args, "-s", "http=127.0.0.1:0", "--control-fd=3", build], {
     ...options,
     stdio: ["ignore", "inherit", "inherit", "pipe"],
   });
   const exit = once(child, "exit");
   const control = createInterface({ input: child.stdio[3] });
-  const [line] = await Promise.race([
-    once(control, "line"),
-    exit.then(() => {
-      throw Error("workerd failed to start");
-    }),
-  ]);
+  const [line] = await Promise.race([once(control, "line"), exit.then(() => [])]);
+  if (stopping) return;
+  if (!line) throw Error("workerd failed to start");
   const socket = JSON.parse(line);
   if (socket.socket !== "http" || !socket.port) throw Error("Unexpected workerd listener");
   server = proxy(socket.port);
-  server.listen(Number(env.DAVORA_PORT || 8787), env.DAVORA_HOST || "127.0.0.1");
-  await once(server, "listening");
+  server.listen(port, env.DAVORA_HOST || "127.0.0.1");
+  await Promise.race([once(server, "listening"), exit]);
+  if (stopping) return;
   console.log("Davora workerd HTTPS listening", server.address());
-  let stopping = false;
-  function stop() {
-    if (stopping) return;
-    stopping = true;
-    server.close(() => child.kill("SIGTERM"));
-    setTimeout(() => {
-      server.closeAllConnections();
-      child.kill("SIGTERM");
-    }, 5000).unref();
-  }
-  process.on("SIGTERM", stop);
-  process.on("SIGINT", stop);
   await exit;
   if (!stopping) throw Error("workerd exited unexpectedly");
+}
+
+try {
+  await run();
 } finally {
-  server?.close();
-  child?.kill();
-  await rm(build, { recursive: true, force: true });
+  stop();
+  try {
+    await shutdown;
+  } finally {
+    await rm(build, { recursive: true, force: true });
+  }
 }
