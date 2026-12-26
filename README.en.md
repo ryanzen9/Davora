@@ -16,13 +16,41 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-242424" alt="MIT License" /></a>
 </p>
 
+## Choose a deployment
+
+| Mode                     | Best for                              | Storage                                      |
+| ------------------------ | ------------------------------------- | -------------------------------------------- |
+| Standalone (recommended) | A NAS or a server you control         | SQLite and files on disk                     |
+| workerd (Beta)           | Running the Worker on your own server | Local D1 and R2 in an isolated volume        |
+| Cloudflare Workers       | Managed hosting without a server      | D1 and private R2 in your Cloudflare account |
+
+### Standalone
+
+From the source directory with Docker Compose installed, run:
+
+```sh
+docker compose up -d
+```
+
+Open https://localhost:8787 and create the administrator. No Cloudflare account is required.
+
+### workerd (Beta)
+
+```sh
+docker compose -f compose.workerd.yml up -d
+```
+
+Open https://localhost:8788. This mode uses experimental workerd services and a separate data volume.
+
+Both modes start on loopback with a persistent self-signed certificate. Verify the fingerprint in the container logs before trusting it. On a remote server, use an SSH tunnel such as `ssh -L 8787:127.0.0.1:8787 user@host`. Keep access private until the first administrator signs in. See the [Compose guide](docs/compose.md) for custom TLS, proxy settings, backups and upgrades.
+
+### Cloudflare Workers
+
+Enable R2, restrict initial access and follow the [deployment guide](docs/deployment.en.md) to configure the build command and D1 migrations before using the button.
+
 <p align="center">
   <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" /></a>
 </p>
-
-**Before deploying**, enable R2, restrict first access and override the build and deploy commands in the [deployment guide](docs/deployment.en.md). For a local CLI rehearsal, run `bun run deploy --dry-run`.
-
-**Self-host with Docker** using `docker compose up -d` from the source directory. Open https://localhost:8787 and follow the [Compose guide (Chinese)](docs/compose.md) for certificate trust, workerd Beta and backups.
 
 ![Davora (达坞) file manager showing sample folders, files and category cards](docs/assets/files.png)
 
