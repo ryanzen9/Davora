@@ -532,7 +532,19 @@ export function addResource(
     throw new Error("Enter a valid name.");
   if (state.resources.some((r) => r.parentId === parentId && r.name === name))
     throw new Error("That name already exists.");
-  if (file && file.size > 16 * MiB) throw new Error("The current upload limit is 16 MiB.");
+  const root = ancestors(state, parentId)[0];
+  const owner = state.users.users.find((u) => `r-${u.username}` === root?.id);
+  if (owner && file) {
+    const current = usage(state, owner);
+    if (
+      current.quotaBytes !== null &&
+      file.size > 0 &&
+      current.usedBytes + file.size > current.quotaBytes
+    )
+      throw new Error(
+        "Not enough storage space. Free up space or ask an administrator to increase the quota.",
+      );
+  }
   return {
     ...state,
     resources: [

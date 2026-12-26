@@ -7,12 +7,19 @@ export const api = createClient<paths>({
   cache: "no-store",
 });
 export class ApiError extends Error {
+  readonly code: string | null;
+  readonly detail: string | null;
+  readonly serverError: boolean;
   constructor(
     public readonly status: number,
     message: string,
+    options: { code?: string | null; detail?: string | null } = {},
   ) {
     super(message);
     this.name = "ApiError";
+    this.code = options.code ?? null;
+    this.detail = options.detail ?? null;
+    this.serverError = this.detail !== null;
   }
 }
 export function expectOk(result: { response: Response; error?: unknown }): void {
@@ -27,6 +34,8 @@ export function expectOk(result: { response: Response; error?: unknown }): void 
   const e = result.error;
   const detail =
     e && typeof e === "object" && "error" in e && typeof e.error === "string" ? e.error : null;
+  const code =
+    e && typeof e === "object" && "code" in e && typeof e.code === "string" ? e.code : null;
   const message =
     status === 412
       ? "The resource changed. Refresh before trying again."
@@ -35,7 +44,7 @@ export function expectOk(result: { response: Response; error?: unknown }): void 
         : status === 403
           ? "You do not have permission for this operation."
           : (detail ?? `Request failed (${status}).`);
-  throw new ApiError(status, message);
+  throw new ApiError(status, message, { code, detail });
 }
 export function expectData<T>(result: {
   response: Response;

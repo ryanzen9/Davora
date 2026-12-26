@@ -27,6 +27,16 @@ import {
   response,
   serializeElement,
 } from "./xml.ts";
+import {
+  BUFFERED_UPLOAD_MESSAGE,
+  CONTENT_LENGTH_MISMATCH,
+  INVALID_CONTENT_LENGTH,
+  MAX_BUFFERED_UPLOAD,
+  UPLOAD_LIMIT_BUFFERED,
+  isolateUploadBufferBudget,
+  readUploadBounded,
+  releaseUploadBuffer,
+} from "./upload.ts";
 
 type Ctx = Context<AppEnv>;
 type Lock = {
@@ -41,7 +51,6 @@ type Lock = {
 type DeadProperty = Name & { value: string; xml?: string };
 const METHODS =
   "OPTIONS, PROPFIND, PROPPATCH, GET, HEAD, PUT, MKCOL, DELETE, COPY, MOVE, LOCK, UNLOCK";
-const MAX_FILE = 16 * 1024 * 1024;
 const LIVE = [
   "resourcetype",
   "displayname",
@@ -486,33 +495,73 @@ async function put(
   const next = resource ?? store.resource(path, parent, "file");
   const key = store.user + "/" + id();
   const length = c.req.header("Content-Length");
-  if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > MAX_FILE))
-    throw new DavError(413, "Upload exceeds 16 MiB");
+  let declared: number | null = null;
+  if (length !== undefined) {
+    if (!/^\d+$/.test(length) || !Number.isSafeInteger(Number(length)))
+      throw new DavError(400, "Invalid Content-Length", INVALID_CONTENT_LENGTH);
+    declared = Number(length);
+  }
   const type = c.req.header("Content-Type") || "application/octet-stream";
   if (type.length > 200) throw new DavError(400, "Content type too long");
   if (c.req.header("Content-Range")) throw new DavError(400, "Partial PUT unsupported");
-  await store.stage(key);
+  const body = c.req.raw.body;
+  const streaming =
+    declared !== null && declared > 0 && body !== null && typeof FixedLengthStream !== "undefined";
+  // R2 requires a known-length stream. Positive Content-Length streams when the
+  // runtime provides FixedLengthStream; unknown lengths and runtimes without it
+  // use the bounded 64 MiB buffer before staging or writing to R2.
+  if (!streaming && declared !== null && declared > MAX_BUFFERED_UPLOAD)
+    throw new DavError(413, BUFFERED_UPLOAD_MESSAGE, UPLOAD_LIMIT_BUFFERED);
+  const oldSize = resource?.size ?? 0;
+  const allowance = await store.uploadAllowance(oldSize);
+  if (declared !== null && allowance !== null && declared > allowance)
+    throw new DavError(507, "Storage quota exceeded");
+  let bytes: Uint8Array<ArrayBuffer> | null = null;
+  let staged = false;
+  let mismatch: DavError | null = null;
   try {
+    if (!streaming)
+      bytes = await readUploadBounded(
+        c.req.raw,
+        MAX_BUFFERED_UPLOAD,
+        allowance,
+        declared,
+        isolateUploadBufferBudget,
+      );
+    await store.stage(key);
+    staged = true;
     let stored: R2Object | null;
-    // R2 requires a known-length stream. Buffer only bounded unknown-length requests
-    // and runtimes (such as the Node test proxy) without FixedLengthStream.
-    if (
-      length &&
-      Number(length) > 0 &&
-      c.req.raw.body &&
-      typeof FixedLengthStream !== "undefined"
-    ) {
-      const stream = new FixedLengthStream(Number(length));
-      const upload = c.req.raw.body.pipeTo(stream.writable);
+    if (streaming && declared !== null && body !== null) {
+      const stream = new FixedLengthStream(declared);
+      let seen = 0;
+      // Track the actual byte count so detectable length mismatches return 400
+      // instead of surfacing as an opaque storage failure.
+      const guard = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          seen += chunk.byteLength;
+          if (seen > declared) {
+            mismatch = new DavError(400, "Content length mismatch", CONTENT_LENGTH_MISMATCH);
+            controller.error(mismatch);
+            return;
+          }
+          controller.enqueue(chunk);
+        },
+        flush(controller) {
+          if (seen !== declared) {
+            mismatch = new DavError(400, "Content length mismatch", CONTENT_LENGTH_MISMATCH);
+            controller.error(mismatch);
+          }
+        },
+      });
+      const upload = body.pipeThrough(guard).pipeTo(stream.writable);
       [stored] = await Promise.all([
         c.env.FILES.put(key, stream.readable, { httpMetadata: { contentType: type } }),
         upload,
       ]);
     } else {
-      const bytes = await readBounded(c.req.raw, MAX_FILE);
-      if (length !== undefined && bytes.byteLength !== Number(length))
-        throw new DavError(400, "Content length mismatch");
-      stored = await c.env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
+      stored = await c.env.FILES.put(key, bytes ?? new Uint8Array(0), {
+        httpMetadata: { contentType: type },
+      });
     }
     if (!stored) throw new DavError(503, "Object upload failed");
     next.object_key = key;
@@ -535,12 +584,24 @@ async function put(
     await store.commit(revision, [operation, store.touch(parent)], id(), key);
     return new Response(null, { status: resource ? 204 : 201, headers: { ETag: etag(next) } });
   } catch (error) {
-    try {
-      await store.requeueRetiredUpload(key);
-    } catch {
-      /* preserve original failure and durable GC marker */
+    if (staged) {
+      try {
+        await store.requeueRetiredUpload(key);
+      } catch {
+        /* preserve original failure and durable GC marker */
+      }
     }
+    if (mismatch) throw mismatch;
+    if (error instanceof DavError) throw error;
+    if (
+      streaming &&
+      error instanceof Error &&
+      /FixedLengthStream|length mismatch/i.test(error.message)
+    )
+      throw new DavError(400, "Content length mismatch", CONTENT_LENGTH_MISMATCH);
     throw error;
+  } finally {
+    if (bytes) releaseUploadBuffer(bytes);
   }
 }
 
@@ -941,11 +1002,14 @@ export async function handleDav(c: Ctx) {
         },
       );
     }
-    if (failure instanceof DavError)
-      return new Response(failure.message, {
-        status: failure.status,
-        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
-      });
+    if (failure instanceof DavError) {
+      const headers: Record<string, string> = {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      };
+      if (failure.code) headers["X-Davora-Error"] = failure.code;
+      return new Response(failure.message, { status: failure.status, headers });
+    }
     // Never expose storage errors, which can contain database or object identifiers.
     return c.text("Storage or service unavailable", 503);
   }

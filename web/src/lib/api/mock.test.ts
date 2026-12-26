@@ -73,15 +73,27 @@ describe("OpenAPI-shaped mock workspace", () => {
     expect(removed.grants.grants.find((g) => g.resourceId === "shared")?.path).toBeNull();
     expect(roots(removed, sessions.user).some((r) => r.id === "shared")).toBe(false);
   });
-  test("mock constraints cover duplicate name and upload cap", () => {
+  test("mock constraints cover duplicate names and quota without a fixed buffered cap", () => {
     const s = createMockState();
     expect(() => addResource(s, sessions.admin, "r-ryan", "Documents")).toThrow();
+    expect(
+      addResource(s, sessions.admin, "r-ryan", "large.bin", {
+        size: 64 * 1024 * 1024 + 1,
+        type: "application/octet-stream",
+      }).resources.some((r) => r.name === "large.bin"),
+    ).toBe(true);
     expect(() =>
-      addResource(s, sessions.admin, "r-ryan", "too-big", {
-        size: 16 * 1024 * 1024 + 1,
+      addResource(s, sessions.admin, "r-ryan", "over-quota.bin", {
+        size: 10 * 1024 ** 3,
         type: "application/octet-stream",
       }),
-    ).toThrow();
+    ).toThrow(/storage space/i);
+    expect(() =>
+      addResource(s, sessions.user, "r-alex", "over-quota.bin", {
+        size: 3 * 1024 ** 3,
+        type: "application/octet-stream",
+      }),
+    ).toThrow(/storage space/i);
   });
   test("system totals and per-user quota follow actual fixtures", () => {
     const s = createMockState();

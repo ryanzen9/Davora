@@ -38,7 +38,7 @@
 2. In **Files**, open your own folder and upload a file. In the account menu, open **WebDAV connections**, create a credential and save the device password when it appears. It is shown only once.
 3. Press ⌘K in Finder. Paste the URL from the connection details, for example `https://files.example.org/dav/`. Sign in with your username and device password.
 
-Use **Users → Access** to grant a folder and **Revoke** to disconnect a lost device. If sign-in fails, check the exact folder URL, device password and Access policy. Refresh or remount to clear cached listings. Uploads are limited to 16 MiB each. There is no push refresh or offline sync. See [troubleshooting](docs/usage.md) and [protocol limits](docs/architecture.md) in Chinese.
+Use **Users → Access** to grant a folder and **Revoke** to disconnect a lost device. If sign-in fails, check the exact folder URL, device password and Access policy. Refresh or remount to clear cached listings. Uploads with a positive Content-Length stream to R2 when the runtime supports streaming and are subject to the Cloudflare request-body limit (100 MB on Free/Pro, 200 MB on Business, up to 5 GB on Enterprise); buffered uploads without Content-Length or without streaming support are limited to 64 MiB. There is no push refresh or offline sync. See [troubleshooting](docs/usage.md) and [protocol limits](docs/architecture.md) in Chinese.
 
 ## Project resources
 

@@ -98,7 +98,7 @@ import {
   SheetDescription,
 } from "@/components/ui/sheet";
 import { useSession } from "@/lib/api/session";
-import { ApiError, errorMessage } from "@/lib/api/client";
+import { errorMessage } from "@/lib/api/client";
 import type { Category, Resource, Sort } from "@/lib/api/types";
 import { formatBytes, formatDate } from "@/lib/format";
 import {
@@ -111,7 +111,9 @@ import {
   renameFile,
   moveOrCopyFile,
   deleteFile,
-  uploadFile,
+  uploadFiles,
+  uploadErrorMessage,
+  mutationErrorMessage,
   replaceFile,
   downloadFile,
   resourceQueryKey,
@@ -244,7 +246,11 @@ export function FilesPage() {
     setPaging({ key: pagingKey, cursors: [undefined] });
     await queryClient.invalidateQueries({ queryKey: ["session", session.id] });
   };
-  const mutate = async (fn: () => Promise<void>, message?: string) => {
+  const mutate = async (
+    fn: () => Promise<void>,
+    message?: string,
+    formatError?: (error: unknown) => string,
+  ) => {
     if (busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
@@ -254,10 +260,7 @@ export function FilesPage() {
       if (message) toast.success(message);
       return true;
     } catch (e) {
-      const detail =
-        e instanceof ApiError && (e.status === 412 || e.status === 428)
-          ? errorMessage(e) + " Close this dialog and reopen the item to use its refreshed version."
-          : errorMessage(e);
+      const detail = mutationErrorMessage(e, formatError);
       setError(detail);
       toast.error(detail);
       return false;
@@ -471,19 +474,12 @@ export function FilesPage() {
             e.target.value = "";
             if (!folderId || !files.length || !editable) return;
             void mutate(async () => {
-              let done = 0;
-              for (const file of files) {
-                try {
-                  await uploadFile(folderId, file);
-                  done++;
-                } catch (err) {
-                  toast.error(file.name + ": " + errorMessage(err));
-                  if (err instanceof ApiError && err.status === 401) break;
-                }
-              }
-              if (done)
+              const result = await uploadFiles(folderId, files, {
+                onFileError: (_file, message) => toast.error(message),
+              });
+              if (result.uploaded)
                 toast.success(
-                  `Uploaded ${done} of ${files.length} file${files.length === 1 ? "" : "s"}`,
+                  `Uploaded ${result.uploaded} of ${files.length} file${files.length === 1 ? "" : "s"}`,
                 );
             });
           }}
@@ -1044,8 +1040,8 @@ export function FilesPage() {
           <DialogHeader>
             <DialogTitle>Replace {replacement?.resource.name}?</DialogTitle>
             <DialogDescription>
-              Choose a new local file (maximum 16 MiB). This replaces the selected file's content
-              only, using its current displayed version.
+              Choose a new local file. This replaces the selected file's content only, using its
+              current displayed version.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -1054,7 +1050,11 @@ export function FilesPage() {
               e.preventDefault();
               if (!replacement?.file) return;
               const { resource, file } = replacement;
-              void mutate(() => replaceFile(resource, file), "File content replaced").then((ok) => {
+              void mutate(
+                () => replaceFile(resource, file),
+                "File content replaced",
+                (error) => uploadErrorMessage(error, resource.name, "replace"),
+              ).then((ok) => {
                 if (ok) setReplacement(null);
               });
             }}
@@ -1068,6 +1068,7 @@ export function FilesPage() {
                 disabled={busy}
                 onChange={(e) => {
                   const file = e.target.files?.[0] ?? null;
+                  setError("");
                   setReplacement((current) => (current ? { ...current, file } : null));
                 }}
               />

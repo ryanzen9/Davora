@@ -18,7 +18,7 @@ No browser storage holds credentials, tokens or file data. HttpOnly/Secure/SameS
 
 ## Contract and boundaries
 
-`src/lib/api/schema.d.ts` is generated directly from `../docs/openapi.json`; do not hand-edit it. `bun run generate:api` regenerates and `bun run check:api` verifies drift. `openapi-fetch` is the typed management API client. Binary transfer uses same-origin browser requests rather than JSON; server enforces 16 MiB and existing same-space/ETag restrictions. Category cards query files across the currently authorized directories.
+`src/lib/api/schema.d.ts` is generated directly from `../docs/openapi.json`; do not hand-edit it. `bun run generate:api` regenerates and `bun run check:api` verifies drift. `openapi-fetch` is the typed management API client. Binary transfer uses same-origin browser requests rather than JSON; the server streams uploads with a positive Content-Length when the runtime supports it (subject to platform request-body limits), buffers uploads without Content-Length or without streaming support up to 64 MiB (the 64 MiB cap applies only to the buffered path), and enforces existing same-space/ETag, quota pre-check and commit checks. Upload errors in the UI show the file name, a safe reason and a next step, distinguishing application 413/400 responses from platform HTML or empty responses. Category cards query files across the currently authorized directories.
 
 Routes `/`, `/files`, `/users`, `/system` are served as SPA navigation; `/api`, `/api/*`, `/dav`, `/dav/*`, `/ping` are Worker-first. See the [deployment guide](../docs/deployment.en.md) for CLI and CI migrations.
 
