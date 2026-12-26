@@ -1,4 +1,10 @@
 import type { Context } from "hono";
+import { getRuntime } from "../runtime/context.ts";
+import {
+  ObjectStreamLengthError,
+  type DatabaseStatement,
+  type StoredObjectMeta,
+} from "../storage/types.ts";
 import type { AppEnv } from "../auth/middleware.ts";
 import { detectPreview, previewLimit, readPreviewHead, type PreviewInfo } from "../api/preview.ts";
 import { decideRange, isNotModified, parseEtagList } from "../http/content.ts";
@@ -133,7 +139,7 @@ function lockXml(lock: Lock, revealToken: boolean) {
 // by same-origin resource URLs. Invalid syntax fails closed rather than bypassing locks.
 type IfTerm = { not: boolean; type: "token" | "etag"; value: string };
 type IfList = { path: string; terms: IfTerm[] };
-function parseIf(request: Request, source: string): IfList[] {
+function parseIf(request: Request, source: string, requestUrl: URL): IfList[] {
   const value = request.headers.get("If");
   if (value === null) return [];
   if (!value.trim() || value.length > 16384) throw new DavError(400, "Invalid If header");
@@ -148,7 +154,7 @@ function parseIf(request: Request, source: string): IfList[] {
       if (untagged) throw new DavError(400, "Mixed If header forms");
       tagged = true;
       try {
-        path = destinationPath(uri[1], new URL(request.url));
+        path = destinationPath(uri[1], requestUrl);
       } catch {
         throw new DavError(400, "Invalid If resource");
       }
@@ -174,7 +180,7 @@ function parseIf(request: Request, source: string): IfList[] {
 
 async function checkedTokens(c: Ctx, store: Store, active: Lock[], path: string) {
   const result = new Map<string, Set<string>>();
-  const lists = parseIf(c.req.raw, path);
+  const lists = parseIf(c.req.raw, path, getRuntime(c).requestOrigin(c.req.raw).url);
   const targets = new Set(lists.map((l) => l.path));
   if (targets.size > 16) throw new DavError(400, "Too many If resource tags");
   for (const target of targets) {
@@ -421,8 +427,9 @@ async function download(c: Ctx, resource: Resource) {
   if (pinnedEtag !== undefined && pinnedEtag !== etag(resource))
     throw new DavError(412, "If-Match failed");
   let preview: PreviewInfo | null = null;
+  const { files } = getRuntime(c);
   if (c.get("previewRequested")) {
-    const head = await readPreviewHead(c.env.FILES, resource.object_key!, resource.size);
+    const head = await readPreviewHead(files, resource.object_key!, resource.size);
     if (!head) throw new DavError(503, "Stored object unavailable");
     const name = resource.path.split("/").at(-1) ?? "";
     const info = detectPreview({ name, contentType: resource.content_type }, head);
@@ -468,11 +475,11 @@ async function download(c: Ctx, resource: Resource) {
     headers.set("Content-Length", String(range.length));
   }
   if (c.req.method === "HEAD") {
-    if (!(await c.env.FILES.head(resource.object_key!)))
+    if (!(await files.head(resource.object_key!)))
       throw new DavError(503, "Stored object unavailable");
     return new Response(null, { status: 200, headers });
   }
-  const object = await c.env.FILES.get(resource.object_key!, range ? { range } : undefined);
+  const object = await files.get(resource.object_key!, range ? { range } : undefined);
   if (!object) throw new DavError(503, "Stored object unavailable");
   return new Response(object.body, { status: range ? 206 : 200, headers });
 }
@@ -499,12 +506,12 @@ async function put(
   const type = c.req.header("Content-Type") || "application/octet-stream";
   if (type.length > 200) throw new DavError(400, "Content type too long");
   if (c.req.header("Content-Range")) throw new DavError(400, "Partial PUT unsupported");
+  const { files } = getRuntime(c);
   const body = c.req.raw.body;
   const streaming =
-    declared !== null && declared > 0 && body !== null && typeof FixedLengthStream !== "undefined";
-  // R2 requires a known-length stream. Positive Content-Length streams when the
-  // runtime provides FixedLengthStream; unknown lengths and runtimes without it
-  // use the bounded 64 MiB buffer before staging or writing to R2.
+    declared !== null && declared > 0 && body !== null && files.canStreamKnownLength();
+  // Positive Content-Length streams when the storage adapter supports it;
+  // unknown lengths and adapters without streaming use the bounded 64 MiB buffer.
   if (!streaming && declared !== null && declared > MAX_BUFFERED_UPLOAD)
     throw new DavError(413, BUFFERED_UPLOAD_MESSAGE, UPLOAD_LIMIT_BUFFERED);
   const oldSize = resource?.size ?? 0;
@@ -513,7 +520,6 @@ async function put(
     throw new DavError(507, "Storage quota exceeded");
   let bytes: Uint8Array<ArrayBuffer> | null = null;
   let staged = false;
-  let mismatch: DavError | null = null;
   try {
     if (!streaming)
       bytes = await readUploadBounded(
@@ -525,38 +531,11 @@ async function put(
       );
     await store.stage(key);
     staged = true;
-    let stored: R2Object | null;
+    let stored: StoredObjectMeta | null;
     if (streaming && declared !== null && body !== null) {
-      const stream = new FixedLengthStream(declared);
-      let seen = 0;
-      // Track the actual byte count so detectable length mismatches return 400
-      // instead of surfacing as an opaque storage failure.
-      const guard = new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, controller) {
-          seen += chunk.byteLength;
-          if (seen > declared) {
-            mismatch = new DavError(400, "Content length mismatch", CONTENT_LENGTH_MISMATCH);
-            controller.error(mismatch);
-            return;
-          }
-          controller.enqueue(chunk);
-        },
-        flush(controller) {
-          if (seen !== declared) {
-            mismatch = new DavError(400, "Content length mismatch", CONTENT_LENGTH_MISMATCH);
-            controller.error(mismatch);
-          }
-        },
-      });
-      const upload = body.pipeThrough(guard).pipeTo(stream.writable);
-      [stored] = await Promise.all([
-        c.env.FILES.put(key, stream.readable, { httpMetadata: { contentType: type } }),
-        upload,
-      ]);
+      stored = await files.putStream(key, body, declared, { contentType: type });
     } else {
-      stored = await c.env.FILES.put(key, bytes ?? new Uint8Array(0), {
-        httpMetadata: { contentType: type },
-      });
+      stored = await files.put(key, bytes ?? new Uint8Array(0), { contentType: type });
     }
     if (!stored) throw new DavError(503, "Object upload failed");
     next.object_key = key;
@@ -586,14 +565,9 @@ async function put(
         /* preserve original failure and durable GC marker */
       }
     }
-    if (mismatch) throw mismatch;
-    if (error instanceof DavError) throw error;
-    if (
-      streaming &&
-      error instanceof Error &&
-      /FixedLengthStream|length mismatch/i.test(error.message)
-    )
+    if (error instanceof ObjectStreamLengthError)
       throw new DavError(400, "Content length mismatch", CONTENT_LENGTH_MISMATCH);
+    if (error instanceof DavError) throw error;
     throw error;
   } finally {
     if (bytes) releaseUploadBuffer(bytes);
@@ -610,7 +584,10 @@ async function relocate(
   tokens: Map<string, Set<string>>,
 ) {
   const move = c.req.method === "MOVE";
-  const dest = destinationPath(c.req.header("Destination")!, new URL(c.req.url));
+  const dest = destinationPath(
+    c.req.header("Destination")!,
+    getRuntime(c).requestOrigin(c.req.raw).url,
+  );
   validatePath(dest);
   if (path === "/" || dest === "/" || withinScope(dest, path) || withinScope(path, dest))
     throw new DavError(403, "Overlapping source and destination");
@@ -631,7 +608,7 @@ async function relocate(
   const members = depth === "0" ? [resource] : await store.members(path);
   if (target) await store.members(dest);
   for (const member of members) validatePath(dest + member.path.slice(path.length));
-  const statements: D1PreparedStatement[] = [];
+  const statements: DatabaseStatement[] = [];
   if (target) statements.push(store.remove(dest));
   // A destination lock belongs to its URL and remains on the replaced resource.
   // Source locks and overwritten descendant locks cease to apply to removed URLs.
@@ -713,8 +690,8 @@ async function lock(
   const doc = await parseXml(c.req.raw);
   let record: Lock;
   if (!doc) {
-    const submitted = parseIf(c.req.raw, path).flatMap((list) =>
-      list.terms.filter((term) => term.type === "token" && !term.not),
+    const submitted = parseIf(c.req.raw, path, getRuntime(c).requestOrigin(c.req.raw).url).flatMap(
+      (list) => list.terms.filter((term) => term.type === "token" && !term.not),
     );
     const existing = active.find(
       (l) =>
@@ -777,7 +754,7 @@ async function lock(
       root_kind: resource?.kind ?? "file",
       owner_xml: ownerXml,
     };
-    const statements: D1PreparedStatement[] = [];
+    const statements: DatabaseStatement[] = [];
     let uploadKey: string | undefined;
     try {
       if (!resource) {
@@ -787,7 +764,7 @@ async function lock(
         const key = store.user + "/" + id();
         uploadKey = key;
         await store.stage(key);
-        const object = await c.env.FILES.put(key, new Uint8Array(0));
+        const object = await getRuntime(c).files.put(key, new Uint8Array(0));
         if (!object) throw new DavError(503, "Lock resource upload failed");
         file.object_key = key;
         file.content_type = "application/octet-stream";
@@ -835,8 +812,9 @@ async function classifyConflict(c: Ctx): Promise<DavError> {
   // We only get here when receipt lookup conclusively showed our transaction did not
   // commit and another revision won. Do not retry a consumed request body.
   const path = c.get("resourcePath");
+  const runtime = getRuntime(c);
   const store = new Store(
-    c.env.DB,
+    runtime.db,
     c.get("principal").userId,
     c.get("operationGuard") ?? credentialGuard(c.get("principal")),
   );
@@ -848,7 +826,10 @@ async function classifyConflict(c: Ctx): Promise<DavError> {
     const tokens = await checkedTokens(c, store, active, path);
     const method = c.req.method;
     if (method === "COPY" || method === "MOVE") {
-      const target = destinationPath(c.req.header("Destination")!, new URL(c.req.url));
+      const target = destinationPath(
+        c.req.header("Destination")!,
+        runtime.requestOrigin(c.req.raw).url,
+      );
       if (c.req.header("Overwrite") === "F" && (await store.get(target)))
         return new DavError(412, "Destination exists");
       requireLocks(c, active, tokens, [target], true);
@@ -896,7 +877,7 @@ export async function handleDav(c: Ctx) {
         },
       });
     const store = new Store(
-      c.env.DB,
+      getRuntime(c).db,
       c.get("principal").userId,
       c.get("operationGuard") ?? credentialGuard(c.get("principal")),
     );

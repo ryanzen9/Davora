@@ -1,4 +1,6 @@
 import type { Context } from "hono";
+import { getRuntime } from "../runtime/context.ts";
+import type { MetadataDatabase } from "../storage/types.ts";
 import type { AppEnv } from "./middleware.ts";
 import type { Principal } from "./credentials.ts";
 import { sessionCondition } from "./accounts.ts";
@@ -20,7 +22,7 @@ export type DirectoryAccess = {
   grantId: string | null;
 };
 export const visibleRootSql = `SELECT r.id AS rootId,r.user_id AS ownerId,r.path AS rootPath,'write' AS permission,NULL AS grantId,u.username AS ownerName FROM dav_resources r JOIN users u ON u.id=r.user_id WHERE r.path='/' AND (?='admin' OR r.user_id=?) UNION ALL SELECT r.id,r.user_id,r.path,g.permission,g.id,NULL FROM directory_grants g JOIN dav_resources r ON r.id=g.resource_id AND r.kind='directory' WHERE ?='user' AND g.user_id=? AND g.revoked_at IS NULL AND r.user_id<>?`;
-export async function visibleRoots(db: D1Database, actor: WebPrincipal) {
+export async function visibleRoots(db: MetadataDatabase, actor: WebPrincipal) {
   const { results } = await db
     .prepare(visibleRootSql + " ORDER BY rootId LIMIT 501")
     .bind(actor.role, actor.id, actor.role, actor.id, actor.id)
@@ -33,7 +35,7 @@ export async function resolveResource(
   write = false,
 ): Promise<{ resource: Resource; access: DirectoryAccess } | null> {
   const actor = c.get("webPrincipal"),
-    db = c.env.DB;
+    db = getRuntime(c).db;
   const resource = await db
     .prepare("SELECT * FROM dav_resources WHERE id=?")
     .bind(id)

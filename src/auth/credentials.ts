@@ -1,5 +1,9 @@
+import type { CloudflareBindings } from "../runtime/cloudflare.ts";
+import type { DavoraRuntime } from "../runtime/types.ts";
+import type { MetadataDatabase } from "../storage/types.ts";
+
 export type Permission = "read" | "write" | "manage";
-export type Bindings = Env & { DAVORA_ADMIN_TOKEN?: string };
+export type Bindings = CloudflareBindings;
 
 export interface Principal {
   id: string;
@@ -64,7 +68,10 @@ export function parseBasic(
   }
 }
 
-export async function findPrincipal(db: D1Database, secret: string): Promise<Principal | null> {
+export async function findPrincipal(
+  db: MetadataDatabase,
+  secret: string,
+): Promise<Principal | null> {
   if (!TOKEN_FORMAT.test(secret)) return null;
   return db
     .prepare(
@@ -75,7 +82,7 @@ export async function findPrincipal(db: D1Database, secret: string): Promise<Pri
 }
 
 export async function authenticateBasic(
-  db: D1Database,
+  db: MetadataDatabase,
   header: string | undefined,
 ): Promise<Principal | null> {
   const basic = parseBasic(header);
@@ -87,14 +94,14 @@ export async function authenticateBasic(
 }
 
 export async function authenticateAdministrator(
-  bindings: Bindings,
+  runtime: Pick<DavoraRuntime, "db" | "adminToken">,
   header: string | undefined,
 ): Promise<Administrator | null> {
   const match = /^Bearer ([^\s]+)$/i.exec(header ?? "");
   if (!match) return null;
   const token = match[1];
-  const root = bindings.DAVORA_ADMIN_TOKEN;
+  const root = runtime.adminToken;
   if (root && root.length >= 32 && (await equalSecrets(token, root))) return { kind: "root" };
-  const principal = await findPrincipal(bindings.DB, token);
+  const principal = await findPrincipal(runtime.db, token);
   return principal?.permission === "manage" ? { kind: "scoped", principal } : null;
 }

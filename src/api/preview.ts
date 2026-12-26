@@ -1,3 +1,5 @@
+import type { ObjectStorage } from "../storage/types.ts";
+
 export type PreviewKind = "image" | "pdf" | "video" | "audio";
 export type PreviewInfo = { kind: PreviewKind; mime: string };
 
@@ -183,7 +185,7 @@ export function previewLimit(kind: PreviewKind): number | null {
 }
 
 export async function readPreviewHead(
-  files: R2Bucket,
+  files: Pick<ObjectStorage, "get">,
   objectKey: string,
   size: number,
 ): Promise<Uint8Array | null> {

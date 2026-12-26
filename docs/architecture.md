@@ -6,7 +6,7 @@
 WebDAV 客户端 ─────────────────→ /dav/    设备凭据 ┘             └→ R2 内容
 ```
 
-Workers Static Assets 提供单页应用，`/api`、`/dav` 及其子路径和 `/ping` 优先交给 Worker。管理接口以 [OpenAPI](openapi.json) 为唯一机器可读契约。`/ping` 仅验证进程响应，管理员通过 `/api/v1/admin/system/status` 检查存储。目录分类聚合当前可见空间，不是全文搜索。
+Workers Static Assets 提供单页应用，`/api`、`/dav` 及其子路径和 `/ping` 优先交给 Worker。`src/runtime/` 统一组装运行时上下文、请求来源与每日维护调度，`src/storage/` 定义元数据与对象存储接口并由 Cloudflare D1/R2 适配器实现。管理接口以 [OpenAPI](openapi.json) 为唯一机器可读契约。`/ping` 仅验证进程响应，管理员通过 `/api/v1/admin/system/status` 检查存储。目录分类聚合当前可见空间，不是全文搜索。
 
 ## 身份与授权
 

@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { Buffer } from "node:buffer";
+import { getRuntime } from "../runtime/context.ts";
 import type { AppEnv } from "../auth/middleware.ts";
 import { requireWebSession } from "../auth/session.ts";
 import { readObject } from "../auth/admin.ts";
@@ -32,7 +33,8 @@ type PageRow = Resource & {
 const SORT: Record<Sort, string> = { name: "nameKey", size: "size", modifiedAt: "modified_at" };
 const leaf = (path: string) => path.split("/").at(-1) || "/";
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
-const url = (c: Ctx, path: string) => new URL("/dav" + encodePath(path), c.req.url).href;
+const url = (c: Ctx, path: string) =>
+  new URL("/dav" + encodePath(path), getRuntime(c).requestOrigin(c.req.raw).url).href;
 const notFound = (c: Ctx) => c.json({ error: "Resource not found" }, 404);
 function and(...guards: AccessGuard[]): AccessGuard {
   return {
@@ -53,7 +55,8 @@ async function resolve(c: Ctx, id: string, write = false): Promise<Resolved | nu
   const found = await resolveResource(c, id, write);
   if (!found) return null;
   const guard = accessGuard(c, found, write);
-  const fresh = await c.env.DB.prepare("SELECT * FROM dav_resources WHERE id=? AND " + guard.sql)
+  const fresh = await getRuntime(c)
+    .db.prepare("SELECT * FROM dav_resources WHERE id=? AND " + guard.sql)
     .bind(id, ...guard.values)
     .first<Resource>();
   return fresh ? { ...found, resource: fresh } : null;
@@ -63,7 +66,8 @@ async function denied(c: Ctx, id: string) {
 }
 async function ownerName(c: Ctx, owner: string) {
   if (c.get("webPrincipal").role !== "admin" && c.get("webPrincipal").id !== owner) return null;
-  return c.env.DB.prepare("SELECT username FROM users WHERE id=?")
+  return getRuntime(c)
+    .db.prepare("SELECT username FROM users WHERE id=?")
     .bind(owner)
     .first<string>("username");
 }
@@ -158,11 +162,12 @@ const sortSelect = (sort: Sort) => SORT[sort] + " AS sortValue";
 async function breadcrumbs(c: Ctx, target: Resolved, n: string | null) {
   const { resource: r, access: a } = target,
     guard = accessGuard(c, target);
-  const { results } = await c.env.DB.prepare(
-    "SELECT * FROM dav_resources WHERE user_id=? AND kind='directory' AND (path=? OR path='/' OR substr(?,1,length(path)+1)=path||'/') AND (?='/' OR path=? OR substr(path,1,length(?)+1)=?||'/') AND " +
-      guard.sql +
-      " ORDER BY length(path)",
-  )
+  const { results } = await getRuntime(c)
+    .db.prepare(
+      "SELECT * FROM dav_resources WHERE user_id=? AND kind='directory' AND (path=? OR path='/' OR substr(?,1,length(path)+1)=path||'/') AND (?='/' OR path=? OR substr(path,1,length(?)+1)=?||'/') AND " +
+        guard.sql +
+        " ORDER BY length(path)",
+    )
     .bind(
       r.user_id,
       r.path,
@@ -218,6 +223,7 @@ async function operation(
   const inner = new Hono<AppEnv>();
   inner.all("*", async (ctx) => {
     const actor = c.get("webPrincipal");
+    ctx.set("runtime", getRuntime(c));
     ctx.set("principal", {
       id: "web-" + actor.sessionHash,
       userId: source.resource.user_id,
@@ -272,7 +278,7 @@ resources.get("/resources", async (c) => {
   if (!p) return c.json({ error: "Invalid pagination or sorting" }, 400);
   const actor = c.get("webPrincipal"),
     ps = pageSql(p),
-    db = c.env.DB,
+    db = getRuntime(c).db,
     admin = actor.role === "admin";
   if (!parentId) {
     const guard = sessionCondition(c, admin);
@@ -386,16 +392,17 @@ type CategoryRow = PageRow & DirectoryAccess;
 type CategoryPageRow = (CategoryRow & { authorized: number }) | { authorized: number; id: null };
 resources.get("/resources/categories", async (c) => {
   const rows = categoryRows(c);
-  const counts = await c.env.DB.prepare(
-    rows.sql +
-      `
+  const counts = await getRuntime(c)
+    .db.prepare(
+      rows.sql +
+        `
     SELECT authorized,
     COUNT(CASE WHEN category='images' THEN 1 END) AS images,
     COUNT(CASE WHEN category='videos' THEN 1 END) AS videos,
     COUNT(CASE WHEN category='documents' THEN 1 END) AS documents,
     COUNT(CASE WHEN category='other' THEN 1 END) AS other
     FROM authorization LEFT JOIN classified ON authorized=1 GROUP BY authorized`,
-  )
+    )
     .bind(...rows.binds)
     .first<{
       authorized: number;
@@ -417,14 +424,15 @@ resources.get("/resources/categories/:category", async (c) => {
   const ps = pageSql(p);
   const rows = categoryRows(c);
   const direction = p.order === "asc" ? "ASC" : "DESC";
-  const { results } = await c.env.DB.prepare(
-    rows.sql +
-      `,
+  const { results } = await getRuntime(c)
+    .db.prepare(
+      rows.sql +
+        `,
     categoryRows AS (SELECT *,${sortSelect(p.sort)} FROM classified WHERE category=?),
     paged AS (SELECT * FROM categoryRows${ps.where}${ps.order})
     SELECT a.authorized,p.* FROM authorization a LEFT JOIN paged p ON a.authorized=1
     ORDER BY p.sortValue ${direction},p.id ${direction}`,
-  )
+    )
     .bind(...rows.binds, category, ...ps.values, p.limit + 1)
     .all<CategoryPageRow>();
   if (!results[0]?.authorized) return c.json({ error: "Session no longer authorized" }, 401);

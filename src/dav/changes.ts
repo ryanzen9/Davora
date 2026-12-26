@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { getRuntime } from "../runtime/context.ts";
 import { credentialGuard } from "../auth/resource-access.ts";
 import { authenticateBasic } from "../auth/credentials.ts";
 import type { AppEnv } from "../auth/middleware.ts";
@@ -83,9 +84,10 @@ export async function readChanges(
 export async function handleChanges(c: Context<AppEnv>) {
   c.header("Cache-Control", "private, no-store");
   c.header("Vary", "Authorization");
-  if (new URL(c.req.url).protocol !== "https:") return c.json({ error: "HTTPS required" }, 400);
+  const runtime = getRuntime(c);
+  if (!runtime.requestOrigin(c.req.raw).secure) return c.json({ error: "HTTPS required" }, 400);
   try {
-    const principal = await authenticateBasic(c.env.DB, c.req.header("Authorization"));
+    const principal = await authenticateBasic(runtime.db, c.req.header("Authorization"));
     if (!principal) {
       c.header("WWW-Authenticate", 'Basic realm="Davora", charset="UTF-8"');
       return c.json({ error: "Unauthorized" }, 401);
@@ -110,7 +112,7 @@ export async function handleChanges(c: Context<AppEnv>) {
     if (!/^\d+$/.test(rawLimit) || Number(rawLimit) < 1 || Number(rawLimit) > 200)
       return c.json({ error: "limit must be 1-200" }, 400);
     // Initial reads work for users who have not used /dav yet.
-    const store = new Store(c.env.DB, principal.userId, credentialGuard(principal));
+    const store = new Store(runtime.db, principal.userId, credentialGuard(principal));
     await store.checkAccess();
     await store.initialize();
     return c.json(await readChanges(store, scope, c.req.query("cursor") ?? null, Number(rawLimit)));
