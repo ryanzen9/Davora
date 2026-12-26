@@ -24,25 +24,43 @@
 | workerd（Beta）    | 在自己的服务器运行 Worker | 独立卷中的本地 D1 和 R2               |
 | Cloudflare Workers | 无需维护服务器            | 你的 Cloudflare 账户中的 D1 和私有 R2 |
 
-### Standalone
+**发布状态**　以下快捷命令需要[正式版](https://github.com/ryanzen9/Davora/releases/latest)提供 `install.sh` 和公开的 GHCR 镜像。首版发布前，可从源码根目录执行 `docker compose up -d`。
 
-只需安装 Docker 和 Compose，在源码根目录执行以下命令。
+### Standalone · Linux 原生运行
 
-```sh
-docker compose up -d
-```
-
-打开 https://localhost:8787 创建管理员。无需 Cloudflare 账号。
-
-### workerd（Beta）
+适用于使用 glibc 的 x86-64 和 ARM64 Linux。需要 libstdc++、OpenSSL、curl、tar 和 sha256sum，无需 Docker 或预装 Node.js。建议先审阅安装脚本，再用普通用户执行。
 
 ```sh
-docker compose -f compose.workerd.yml up -d
+curl -fsSL https://github.com/ryanzen9/Davora/releases/latest/download/install.sh | sh
 ```
 
-打开 https://localhost:8788 。此模式使用 workerd 的实验性服务，数据卷与 Standalone 相互独立。
+脚本会校验压缩包，用内置 Node.js 在前台启动服务，数据保存在 `~/.local/share/davora/data`。打开 https://localhost:8787 创建管理员，按 Ctrl+C 停止。再次执行命令会启动最新正式版，升级前请先备份。
 
-两种模式默认只监听本机，首次启动会生成并保存自签名证书。信任前请核对容器日志中的指纹。远程服务器可先用 `ssh -L 8787:127.0.0.1:8787 user@host` 建立隧道。创建管理员后再开放外部访问。自有证书、反向代理、备份与升级见 [Compose 指南](docs/compose.md)。
+### Standalone · Docker 快速启动
+
+一条命令拉取镜像、创建持久卷并后台启动，访问 https://localhost:8787 。
+
+```sh
+docker run -d --pull=always --name davora-standalone --init --restart unless-stopped \
+  --stop-timeout 20 --memory 512m -p 127.0.0.1:8787:8787 \
+  -v davora-standalone-data:/data ghcr.io/ryanzen9/davora-standalone:latest
+```
+
+### workerd · Docker 快速启动（Beta）
+
+使用独立卷保存本地 D1 和 R2，访问 https://localhost:8788 。
+
+```sh
+docker run -d --pull=always --name davora-workerd --init --restart unless-stopped \
+  --stop-timeout 20 --memory 768m -p 127.0.0.1:8788:8787 \
+  -v davora-workerd-data:/data ghcr.io/ryanzen9/davora-workerd:beta
+```
+
+### 首次登录
+
+默认只监听本机。打开对应地址，对照启动输出或 `docker logs davora-standalone`（workerd 使用 `docker logs davora-workerd`）核验自签名证书指纹，再信任证书、创建管理员。远程主机可先用 `ssh -L 8787:127.0.0.1:8787 user@host` 建立隧道。首次设置完成后再开放外部访问。
+
+需要锁定版本时，使用发布页附带的 Compose 文件，镜像已按摘要固定。也可从源码目录执行 `docker compose up -d` 或 `docker compose -f compose.workerd.yml up -d`。自有证书、反向代理、备份与升级见 [Compose 指南](docs/compose.md)。
 
 ### Cloudflare Workers
 

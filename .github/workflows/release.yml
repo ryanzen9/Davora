@@ -79,8 +79,39 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check
 
+  images:
+    needs: validate
+    uses: ./.github/workflows/images.yml
+
+  publish:
+    needs: [validate, check, web-check, images]
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      standalone: ${{ steps.push.outputs.standalone }}
+      workerd: ${{ steps.push.outputs.workerd }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: images-*
+          merge-multiple: true
+          path: dist
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        run: bash scripts/release/publish.sh
+
   release:
-    needs: [validate, check, web-check]
+    needs: publish
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -98,6 +129,29 @@ jobs:
           version: v2.14.2
           config: cliff.toml
           args: --current --strip header --output ${{ runner.temp }}/release-notes.md
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: dist
+      - name: Prepare versioned quick starts
+        env:
+          TAG: ${{ github.ref_name }}
+          STANDALONE: ${{ needs.publish.outputs.standalone }}
+          WORKERD: ${{ needs.publish.outputs.workerd }}
+        run: |
+          bash scripts/release/installer.sh "$TAG"
+          sed -e "s|^    image:.*|    image: $STANDALONE|" -e '/^    build:/,+2d' -e 's/:-never/:-missing/' compose.yml > dist/compose.yml
+          sed -e "s|^    image:.*|    image: $WORKERD|" -e '/^    build:/,+2d' -e 's/:-never/:-missing/' compose.workerd.yml > dist/compose.workerd.yml
+          docker compose -f dist/compose.yml config -q
+          docker compose -f dist/compose.workerd.yml config -q
+          {
+            echo
+            echo "## Docker ${TAG#v} (linux/amd64, linux/arm64)"
+            echo "- Standalone: $STANDALONE"
+            echo "- workerd (Beta): $WORKERD"
+            echo "Use the attached Compose files for digest-pinned deployments. Back up the stopped volume before upgrading. Restore it with the previous image for rollback. [Guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/compose.md)"
+          } >> "$RUNNER_TEMP/release-notes.md"
       - name: Publish GitHub Release
         shell: bash
         env:
@@ -115,9 +169,10 @@ jobs:
             EXTRA_ARGS+=(--prerelease)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
             gh release edit "$TAG" --title "$TAG" --notes-file "$NOTES_FILE" "${EXTRA_ARGS[@]}"
           else
-            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$NOTES_FILE" "${EXTRA_ARGS[@]}"
+            gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file "$NOTES_FILE" "${EXTRA_ARGS[@]}"
           fi
       - name: Checkout main for changelog update
         shell: bash
@@ -149,3 +204,23 @@ jobs:
           git add CHANGELOG.md
           git commit -m "docs(changelog): update changelog for ${TAG}"
           git push origin main
+
+  channels:
+    needs: [publish, release]
+    if: "!contains(github.ref_name, '-')"
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote only complete stable releases
+        env:
+          STANDALONE: ${{ needs.publish.outputs.standalone }}
+          WORKERD: ${{ needs.publish.outputs.workerd }}
+        run: |
+          docker buildx imagetools create -t "${STANDALONE%@*}:latest" "$STANDALONE"
+          docker buildx imagetools create -t "${WORKERD%@*}:beta" "$WORKERD"

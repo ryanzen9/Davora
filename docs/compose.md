@@ -1,6 +1,6 @@
 # Docker Compose 自托管
 
-在包含 Dockerfile 的源码根目录执行。宿主只需 Docker Engine 和现代 Docker Compose 插件。默认使用本地同标签镜像，缺失时在 Docker 内根据锁文件构建。首次构建需要联网，无需 Cloudflare 凭据、宿主 Node.js、Bun 或手工 SQL。当前版本的 GHCR 名称是预留值，尚未发布。使用已发布的预构建镜像时，在 `.env` 中指定对应 `*_IMAGE`（建议固定摘要），设置 `DAVORA_PULL_POLICY=missing`，并用 `up -d --no-build` 确保拉取失败时停止。
+在包含 Dockerfile 的源码根目录执行。宿主只需 Docker Engine 和现代 Docker Compose 插件。默认使用本地同标签镜像，缺失时在 Docker 内根据锁文件构建。首次构建需要联网，无需 Cloudflare 凭据、宿主 Node.js、Bun 或手工 SQL。源码目录中的镜像标签仅供本地构建。使用预构建镜像时，请从 [GitHub Release](https://github.com/ryanzen9/Davora/releases/latest) 下载对应的 Compose 附件到空目录。附件按镜像摘要固定版本，并在本机缺少镜像时自动拉取，无需源码或 Dockerfile。首次发布前请使用源码构建。
 
 | 模式            | 启动                                          | 入口                   | 默认卷                              |
 | --------------- | --------------------------------------------- | ---------------------- | ----------------------------------- |
@@ -57,13 +57,13 @@ docker compose stop
 docker compose run --rm -T --no-deps --entrypoint tar davora -C /data -cf - . > davora.tar
 ```
 
-先在隔离副本上验证新版本。源码升级后使用 `docker compose up -d --build --wait`，预构建镜像则更新固定版本并使用 `docker compose up -d --no-build --wait`。启动自动应用待执行迁移。核对登录、原有设备密码、文件和共享权限。
+先在隔离副本上验证新版本。源码升级后使用 `docker compose up -d --build --wait`，预构建镜像则下载新版本的同名 Compose 附件，保留原项目名和数据目录，再使用 `docker compose up -d --no-build --wait`。启动自动应用待执行迁移。核对登录、原有设备密码、文件和共享权限。
 
 回退时停止容器，恢复旧代码和旧镜像，用空卷恢复同一时间点的整个归档。下例在原容器已停止且旧镜像已恢复后执行，保留故障卷供排查。宿主绑定目录则把归档恢复至一个全新的目录并修改 `*_DATA`。
 
 ```sh
 docker volume create davora-restored
-docker run --rm -i --entrypoint tar -v davora-restored:/data ghcr.io/ryanzen9/davora-standalone:0.1.0 -C /data -xf - < davora.tar
+docker run --rm -i --entrypoint tar -v davora-restored:/data "$(docker compose config --images)" -C /data -xf - < davora.tar
 ```
 
 将 Compose 中对应数据卷声明改为 `standalone-data: { external: true, name: davora-restored }`，再启动旧版本。不要让旧版本写入已升级的数据卷。

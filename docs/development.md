@@ -58,8 +58,17 @@ workerd 自托管（Beta）使用同一份 Worker 构建产物。运行 `bun run
 确认根目录 `package.json` 中的 `version` 与待发布版本一致且已合入 `main` 后，对 `main` 推送语义化版本标签：
 
 ```sh
-git tag -a v0.1.0 -m "Release v0.1.0"
-git push origin v0.1.0
+version=$(node -p "require('./package.json').version")
+git tag -a "v$version" -m "Release v$version"
+git push origin "v$version"
 ```
 
 GitHub Actions（`.github/workflows/release.yml`）会自动校验标签与版本、运行全部检查，通过 `git-cliff` 发布 GitHub Release 并回写更新后的 `CHANGELOG.md` 到 `main`。打标签不会触发 Cloudflare 生产部署；线上部署仍通过 `ci.yml` 手动触发或本地 `bun run deploy` 独立执行。
+
+### 分发镜像与 Linux 原生包
+
+PR 的 Distribution tests 在 Linux amd64 和 arm64 runner 上分别构建并运行两种 Compose 测试，随后从已测试的 Standalone 镜像提取应用、Node 二进制及许可证，验证原生安装与 HTTPS 就绪。PR 没有发布权限。
+
+推送符合上方要求的版本标签后，Release 工作流在检查通过后加载同一次运行的镜像归档，推送 GHCR，并将两个架构合成为同一版本。发布附件包含原生包、内嵌两份 SHA-256 的 install.sh、按镜像摘要固定的两份 Compose 文件。正式版完成后更新 Standalone 的 latest 和 workerd 的 beta。预发布版本仅使用版本号。此流程不部署 Cloudflare。
+
+首次发布后，维护者需要在 GitHub Packages 确认 davora-standalone 和 davora-workerd 均已公开，并用未登录的 Docker 客户端验证拉取。不要在此之前宣称匿名拉取已可用。GitHub Release 的安装脚本默认安装在 ~/.local/share/davora，设置 DAVORA_HOME 可更改位置，DAVORA_PORT 可更改端口。固定版本可使用 releases/download/vX.Y.Z/install.sh 地址。
