@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { getRuntime } from "../runtime/context.ts";
 import {
   mintSecret,
   secretHash,
@@ -79,9 +80,11 @@ admin.use("*", async (c, next) => {
 
 admin.get("/users", async (c) => {
   if (c.get("administrator").kind !== "root") return c.json({ error: "Forbidden" }, 403);
-  const { results } = await c.env.DB.prepare(
-    "SELECT id, username, created_at AS createdAt, disabled_at AS disabledAt FROM users ORDER BY created_at, id",
-  ).all();
+  const { results } = await getRuntime(c)
+    .db.prepare(
+      "SELECT id, username, created_at AS createdAt, disabled_at AS disabledAt FROM users ORDER BY created_at, id",
+    )
+    .all();
   return c.json({ users: results });
 });
 
@@ -90,9 +93,10 @@ admin.post("/users", async (c) => {
   const body = await readObject(c);
   if (!body || !validUsername(body.username)) return c.json({ error: "Invalid username" }, 400);
   const id = crypto.randomUUID();
-  const result = await c.env.DB.prepare(
-    "INSERT INTO users(id, username) VALUES (?, ?) ON CONFLICT(username) DO NOTHING RETURNING id",
-  )
+  const result = await getRuntime(c)
+    .db.prepare(
+      "INSERT INTO users(id, username) VALUES (?, ?) ON CONFLICT(username) DO NOTHING RETURNING id",
+    )
     .bind(id, body.username)
     .first();
   if (!result) return c.json({ error: "Username already exists" }, 409);
@@ -104,9 +108,11 @@ admin.patch("/users/:userId", async (c) => {
   const body = await readObject(c);
   if (!body || typeof body.disabled !== "boolean")
     return c.json({ error: "Invalid disabled flag" }, 400);
-  const result = await c.env.DB.prepare(
-    "UPDATE users SET disabled_at = ? WHERE id = ? AND (role <> 'admin' OR ? = 0 OR EXISTS (SELECT 1 FROM users WHERE role='admin' AND disabled_at IS NULL AND id<>?)) RETURNING id",
-  )
+  const db = getRuntime(c).db;
+  const result = await db
+    .prepare(
+      "UPDATE users SET disabled_at = ? WHERE id = ? AND (role <> 'admin' OR ? = 0 OR EXISTS (SELECT 1 FROM users WHERE role='admin' AND disabled_at IS NULL AND id<>?)) RETURNING id",
+    )
     .bind(
       body.disabled ? new Date().toISOString() : null,
       c.req.param("userId"),
@@ -115,9 +121,7 @@ admin.patch("/users/:userId", async (c) => {
     )
     .first();
   if (!result) {
-    if (
-      await c.env.DB.prepare("SELECT id FROM users WHERE id=?").bind(c.req.param("userId")).first()
-    )
+    if (await db.prepare("SELECT id FROM users WHERE id=?").bind(c.req.param("userId")).first())
       return c.json({ error: "Cannot disable the last administrator" }, 409);
     return c.json({ error: "User not found" }, 404);
   }
@@ -129,13 +133,15 @@ admin.get("/users/:userId/credentials", async (c) => {
   const administrator = c.get("administrator");
   if (administrator.kind !== "root" && administrator.principal.userId !== userId)
     return c.json({ error: "Forbidden" }, 403);
-  const user = await c.env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first();
+  const db = getRuntime(c).db;
+  const user = await db.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first();
   if (!user) return c.json({ error: "User not found" }, 404);
-  const { results } = await c.env.DB.prepare(
-    "SELECT " +
-      CREDENTIAL_COLUMNS +
-      " FROM credentials c LEFT JOIN dav_credential_access a ON a.id=c.id WHERE c.user_id = ? ORDER BY c.created_at, c.id",
-  )
+  const { results } = await db
+    .prepare(
+      "SELECT " +
+        CREDENTIAL_COLUMNS +
+        " FROM credentials c LEFT JOIN dav_credential_access a ON a.id=c.id WHERE c.user_id = ? ORDER BY c.created_at, c.id",
+    )
     .bind(userId)
     .all<CredentialRecord>();
   return c.json({
@@ -169,15 +175,18 @@ admin.post("/users/:userId/credentials", async (c) => {
   }
   if (!canManage(c.get("administrator"), userId, scope, body.permission))
     return c.json({ error: "Forbidden" }, 403);
-  const user = await c.env.DB.prepare("SELECT id FROM users WHERE id = ? AND disabled_at IS NULL")
+  const db = getRuntime(c).db;
+  const user = await db
+    .prepare("SELECT id FROM users WHERE id = ? AND disabled_at IS NULL")
     .bind(userId)
     .first();
   if (!user) return c.json({ error: "Active user not found" }, 404);
   const id = crypto.randomUUID();
   const secret = mintSecret();
-  await c.env.DB.prepare(
-    "INSERT INTO credentials (id, user_id, label, secret_hash, scope_path, permission) VALUES (?, ?, ?, ?, ?, ?)",
-  )
+  await db
+    .prepare(
+      "INSERT INTO credentials (id, user_id, label, secret_hash, scope_path, permission) VALUES (?, ?, ?, ?, ?, ?)",
+    )
     .bind(id, userId, body.label.trim(), await secretHash(secret), scope, body.permission)
     .run();
   return c.json(
@@ -191,11 +200,13 @@ admin.delete("/users/:userId/credentials/:credentialId", async (c) => {
   const administrator = c.get("administrator");
   if (administrator.kind !== "root" && administrator.principal.userId !== userId)
     return c.json({ error: "Forbidden" }, 403);
-  const credential = await c.env.DB.prepare(
-    "SELECT " +
-      CREDENTIAL_COLUMNS +
-      " FROM credentials c LEFT JOIN dav_credential_access a ON a.id=c.id WHERE c.id = ? AND c.user_id = ?",
-  )
+  const db = getRuntime(c).db;
+  const credential = await db
+    .prepare(
+      "SELECT " +
+        CREDENTIAL_COLUMNS +
+        " FROM credentials c LEFT JOIN dav_credential_access a ON a.id=c.id WHERE c.id = ? AND c.user_id = ?",
+    )
     .bind(c.req.param("credentialId"), userId)
     .first<CredentialRecord>();
   if (!credential) return c.json({ error: "Credential not found" }, 404);
@@ -205,9 +216,10 @@ admin.delete("/users/:userId/credentials/:credentialId", async (c) => {
     !canManage(administrator, userId, credential.scope, credential.permission)
   )
     return c.json({ error: "Forbidden" }, 403);
-  await c.env.DB.prepare(
-    "UPDATE credentials SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP) WHERE id = ?",
-  )
+  await db
+    .prepare(
+      "UPDATE credentials SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP) WHERE id = ?",
+    )
     .bind(credential.id)
     .run();
   return c.body(null, 204);

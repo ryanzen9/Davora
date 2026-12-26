@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { getRuntime } from "../runtime/context.ts";
 import type { AppEnv } from "./middleware.ts";
 import { validUsername } from "./credentials.ts";
 import { hashPassword, validPassword } from "./passwords.ts";
@@ -29,9 +30,8 @@ accounts.get("/users", async (c) => {
   const cursor = c.req.query("cursor") ?? "";
   if (!limit || (cursor && !validUsername(cursor)))
     return c.json({ error: "Invalid pagination" }, 400);
-  const { results } = await c.env.DB.prepare(
-    "SELECT " + USER_COLUMNS + " FROM users WHERE username>? ORDER BY username LIMIT ?",
-  )
+  const { results } = await getRuntime(c)
+    .db.prepare("SELECT " + USER_COLUMNS + " FROM users WHERE username>? ORDER BY username LIMIT ?")
     .bind(cursor, limit + 1)
     .all<{ username: string }>();
   return c.json({
@@ -51,23 +51,26 @@ accounts.post("/users", async (c) => {
   const id = crypto.randomUUID();
   const passwordHash = await hashPassword(body.password);
   const guard = sessionCondition(c, true);
-  const result = await c.env.DB.prepare(
-    "INSERT INTO users(id,username,role,password_hash) SELECT ?,?,'user',? WHERE " +
-      guard.sql +
-      " ON CONFLICT(username) DO NOTHING RETURNING " +
-      USER_COLUMNS,
-  )
+  const db = getRuntime(c).db;
+  const result = await db
+    .prepare(
+      "INSERT INTO users(id,username,role,password_hash) SELECT ?,?,'user',? WHERE " +
+        guard.sql +
+        " ON CONFLICT(username) DO NOTHING RETURNING " +
+        USER_COLUMNS,
+    )
     .bind(id, body.username, passwordHash, ...guard.binds)
     .first();
   if (!result) {
-    if (await c.env.DB.prepare("SELECT id FROM users WHERE username=?").bind(body.username).first())
+    if (await db.prepare("SELECT id FROM users WHERE username=?").bind(body.username).first())
       return c.json({ error: "Username already exists" }, 409);
     return c.json({ error: "Session no longer authorized" }, 401);
   }
   return c.json({ user: result }, 201);
 });
 accounts.get("/users/:id", async (c) => {
-  const user = await c.env.DB.prepare("SELECT " + USER_COLUMNS + " FROM users WHERE id=?")
+  const user = await getRuntime(c)
+    .db.prepare("SELECT " + USER_COLUMNS + " FROM users WHERE id=?")
     .bind(c.req.param("id"))
     .first();
   return user ? c.json({ user }) : c.json({ error: "User not found" }, 404);
@@ -82,12 +85,14 @@ accounts.patch("/users/:id", async (c) => {
     return c.json({ error: "Invalid disabled flag" }, 400);
   const id = c.req.param("id");
   const guard = sessionCondition(c, true);
-  const result = await c.env.DB.prepare(
-    "UPDATE users SET disabled_at=? WHERE id=? AND (role<>'admin' OR ?=0 OR EXISTS(SELECT 1 FROM users WHERE role='admin' AND disabled_at IS NULL AND id<>?)) AND " +
-      guard.sql +
-      " RETURNING " +
-      USER_COLUMNS,
-  )
+  const db = getRuntime(c).db;
+  const result = await db
+    .prepare(
+      "UPDATE users SET disabled_at=? WHERE id=? AND (role<>'admin' OR ?=0 OR EXISTS(SELECT 1 FROM users WHERE role='admin' AND disabled_at IS NULL AND id<>?)) AND " +
+        guard.sql +
+        " RETURNING " +
+        USER_COLUMNS,
+    )
     .bind(
       body.disabled ? new Date().toISOString() : null,
       id,
@@ -97,7 +102,7 @@ accounts.patch("/users/:id", async (c) => {
     )
     .first();
   if (result) return c.json({ user: result });
-  if (await c.env.DB.prepare("SELECT id FROM users WHERE id=?").bind(id).first())
+  if (await db.prepare("SELECT id FROM users WHERE id=?").bind(id).first())
     return c.json({ error: "Cannot change account status" }, 409);
   return c.json({ error: "User not found" }, 404);
 });
@@ -107,7 +112,9 @@ accounts.post("/users/:id/reset-password", async (c) => {
   const id = c.req.param("id");
   // Admin password changes require the user's current password; do not let an
   // admin session reset another admin's credential or the current admin silently.
-  const target = await c.env.DB.prepare("SELECT role FROM users WHERE id=?")
+  const db = getRuntime(c).db;
+  const target = await db
+    .prepare("SELECT role FROM users WHERE id=?")
     .bind(id)
     .first<{ role: string }>();
   if (!target) return c.json({ error: "User not found" }, 404);
@@ -115,11 +122,12 @@ accounts.post("/users/:id/reset-password", async (c) => {
     return c.json({ error: "Use personal password change for administrator" }, 403);
   const hash = await hashPassword(body.password);
   const guard = sessionCondition(c, true);
-  const result = await c.env.DB.prepare(
-    "UPDATE users SET password_hash=?,auth_version=auth_version+1 WHERE id=? AND role='user' AND " +
-      guard.sql +
-      " RETURNING id",
-  )
+  const result = await db
+    .prepare(
+      "UPDATE users SET password_hash=?,auth_version=auth_version+1 WHERE id=? AND role='user' AND " +
+        guard.sql +
+        " RETURNING id",
+    )
     .bind(hash, id, ...guard.binds)
     .first();
   if (!result) return c.json({ error: "Account or session changed" }, 409);

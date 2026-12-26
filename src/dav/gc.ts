@@ -1,3 +1,5 @@
+import type { MetadataDatabase, ObjectStorage } from "../storage/types.ts";
+
 const GRACE_MS = 24 * 60 * 60 * 1000;
 const BATCH = 100;
 
@@ -7,7 +9,11 @@ const BATCH = 100;
  * and the absence check are atomic with metadata publication. If R2 deletion
  * fails or its response is lost, the retirement marker remains for retry.
  */
-export async function collectObjects(db: D1Database, files: R2Bucket, time = Date.now()) {
+export async function collectObjects(
+  db: MetadataDatabase,
+  files: Pick<ObjectStorage, "delete">,
+  time = Date.now(),
+) {
   const date = new Date(time).toISOString();
   const cutoff = new Date(time - GRACE_MS).toISOString();
   await db

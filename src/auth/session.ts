@@ -1,4 +1,6 @@
 import type { Context, Next } from "hono";
+import { getRuntime } from "../runtime/context.ts";
+import type { MetadataDatabase } from "../storage/types.ts";
 import type { AppEnv } from "./middleware.ts";
 import { secretHash } from "./credentials.ts";
 
@@ -41,16 +43,17 @@ export async function findSession(c: Context<AppEnv>): Promise<WebPrincipal | nu
   if (candidates.length !== 1) return null;
   const token = candidates[0].slice(WEB_SESSION.length + 1);
   if (!/^[a-f0-9]{64}$/.test(token)) return null;
-  return c.env.DB.prepare(
-    "SELECT u.id,u.username,u.role,u.auth_version AS authVersion,s.token_hash AS sessionHash FROM web_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.disabled_at IS NULL AND s.auth_version=u.auth_version",
-  )
+  return getRuntime(c)
+    .db.prepare(
+      "SELECT u.id,u.username,u.role,u.auth_version AS authVersion,s.token_hash AS sessionHash FROM web_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.disabled_at IS NULL AND s.auth_version=u.auth_version",
+    )
     .bind(await secretHash(token), Date.now())
     .first<WebPrincipal>();
 }
 export async function webBoundary(c: Context<AppEnv>, next: Next) {
   c.header("Cache-Control", "no-store");
-  const url = new URL(c.req.url);
-  if (url.protocol !== "https:") return c.json({ error: "HTTPS required" }, 400);
+  const { url, secure } = getRuntime(c).requestOrigin(c.req.raw);
+  if (!secure) return c.json({ error: "HTTPS required" }, 400);
   if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS") {
     if (c.req.header("Origin") !== url.origin)
       return c.json({ error: "Same-origin request required" }, 403);
@@ -67,11 +70,9 @@ export async function requireWebAdmin(c: Context<AppEnv>, next: Next) {
   if (c.get("webPrincipal").role !== "admin") return c.json({ error: "Forbidden" }, 403);
   return next();
 }
-export async function cleanupAuth(db: D1Database) {
+export async function cleanupAuth(db: MetadataDatabase, time = Date.now()) {
   await db.batch([
-    db.prepare("DELETE FROM web_sessions WHERE expires_at <= ?").bind(Date.now()),
-    db
-      .prepare("DELETE FROM auth_attempts WHERE window < ?")
-      .bind(Math.floor(Date.now() / 60000) - 1),
+    db.prepare("DELETE FROM web_sessions WHERE expires_at <= ?").bind(time),
+    db.prepare("DELETE FROM auth_attempts WHERE window < ?").bind(Math.floor(time / 60000) - 1),
   ]);
 }

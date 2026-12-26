@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { Buffer } from "node:buffer";
+import { getRuntime } from "../runtime/context.ts";
 import type { AppEnv } from "../auth/middleware.ts";
 import { requireWebAdmin, requireWebSession } from "../auth/session.ts";
 import { pageLimit, sessionCondition } from "../auth/accounts.ts";
@@ -103,10 +104,11 @@ function adminView(row: Row) {
 async function list(c: Ctx) {
   const p = page(c);
   if (!p) return c.json({ error: "Invalid pagination" }, 400);
-  const { results } = await c.env.DB.prepare(
-    SELECT +
-      " WHERE (? IS NULL OR p.created_at<? OR (p.created_at=? AND p.id<?)) ORDER BY p.created_at DESC,p.id DESC LIMIT ?",
-  )
+  const { results } = await getRuntime(c)
+    .db.prepare(
+      SELECT +
+        " WHERE (? IS NULL OR p.created_at<? OR (p.created_at=? AND p.id<?)) ORDER BY p.created_at DESC,p.id DESC LIMIT ?",
+    )
     .bind(
       p.after?.publishedAt ?? null,
       p.after?.publishedAt ?? null,
@@ -119,7 +121,8 @@ async function list(c: Ctx) {
 }
 async function find(c: Ctx, id: string) {
   if (!id || id.length > 128) return null;
-  return c.env.DB.prepare(SELECT + " WHERE p.id=?")
+  return getRuntime(c)
+    .db.prepare(SELECT + " WHERE p.id=?")
     .bind(id)
     .first<Row>();
 }
@@ -140,7 +143,9 @@ publicAdmin.post("/public-files", async (c) => {
     body.resourceId.length > 128
   )
     return c.json({ error: "Invalid resourceId" }, 400);
-  const target = await c.env.DB.prepare("SELECT id,kind FROM dav_resources WHERE id=?")
+  const db = getRuntime(c).db;
+  const target = await db
+    .prepare("SELECT id,kind FROM dav_resources WHERE id=?")
     .bind(body.resourceId)
     .first<{ id: string; kind: string }>();
   if (!target) return c.json({ error: "File not found" }, 404);
@@ -148,18 +153,17 @@ publicAdmin.post("/public-files", async (c) => {
   const actor = c.get("webPrincipal"),
     guard = sessionCondition(c, true),
     id = crypto.randomUUID();
-  const inserted = await c.env.DB.prepare(
-    "INSERT INTO public_shares(id,resource_id,created_by) SELECT ?,?,? WHERE " +
-      guard.sql +
-      " ON CONFLICT(resource_id) DO NOTHING RETURNING id",
-  )
+  const inserted = await db
+    .prepare(
+      "INSERT INTO public_shares(id,resource_id,created_by) SELECT ?,?,? WHERE " +
+        guard.sql +
+        " ON CONFLICT(resource_id) DO NOTHING RETURNING id",
+    )
     .bind(id, target.id, actor.id, ...guard.binds)
     .first<{ id: string }>();
   if (!inserted) {
     if (
-      await c.env.DB.prepare("SELECT id FROM public_shares WHERE resource_id=?")
-        .bind(target.id)
-        .first()
+      await db.prepare("SELECT id FROM public_shares WHERE resource_id=?").bind(target.id).first()
     )
       return c.json({ error: "File is already public" }, 409);
     return c.json({ error: "Session no longer authorized" }, 401);
@@ -171,9 +175,8 @@ publicAdmin.post("/public-files", async (c) => {
 });
 publicAdmin.delete("/public-files/:id", async (c) => {
   const guard = sessionCondition(c, true);
-  const result = await c.env.DB.prepare(
-    "DELETE FROM public_shares WHERE id=? AND " + guard.sql + " RETURNING id",
-  )
+  const result = await getRuntime(c)
+    .db.prepare("DELETE FROM public_shares WHERE id=? AND " + guard.sql + " RETURNING id")
     .bind(c.req.param("id"), ...guard.binds)
     .first();
   return result ? c.body(null, 204) : c.json({ error: "Public file not found" }, 404);
@@ -205,9 +208,11 @@ publicApi.get("/files/:id", async (c) => {
 publicApi.get("/files/:id/content", async (c) => {
   const id = c.req.param("id");
   if (!id || id.length > 128) return c.json({ error: "Public file not found" }, 404);
-  const resource = await c.env.DB.prepare(
-    "SELECT r.object_key,r.size,r.content_type,r.modified_at,r.version FROM public_shares p JOIN dav_resources r ON r.id=p.resource_id AND r.kind='file' WHERE p.id=?",
-  )
+  const runtime = getRuntime(c);
+  const resource = await runtime.db
+    .prepare(
+      "SELECT r.object_key,r.size,r.content_type,r.modified_at,r.version FROM public_shares p JOIN dav_resources r ON r.id=p.resource_id AND r.kind='file' WHERE p.id=?",
+    )
     .bind(id)
     .first<StoredPublicFile>();
   if (!resource) return c.json({ error: "Public file not found" }, 404);
@@ -248,11 +253,11 @@ publicApi.get("/files/:id/content", async (c) => {
   }
   try {
     if (c.req.method === "HEAD") {
-      if (!(await c.env.FILES.head(resource.object_key)))
+      if (!(await runtime.files.head(resource.object_key)))
         return c.json({ error: "Stored object unavailable" }, 503);
       return new Response(null, { status: 200, headers });
     }
-    const object = await c.env.FILES.get(
+    const object = await runtime.files.get(
       resource.object_key,
       range ? { range: { offset: range.offset, length: range.length } } : undefined,
     );

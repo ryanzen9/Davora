@@ -1,4 +1,5 @@
 import type { AccessGuard } from "../auth/resource-access.ts";
+import type { DatabaseStatement, MetadataDatabase } from "../storage/types.ts";
 export type Resource = {
   id: string;
   user_id: string;
@@ -37,10 +38,10 @@ export const parentPath = (path: string) => path.slice(0, path.lastIndexOf("/"))
 export const subtree = "(path = ? OR substr(path,1,length(?)+1) = ? || '/')";
 
 export class Store {
-  readonly db: D1Database;
+  readonly db: MetadataDatabase;
   readonly user: string;
   readonly guard?: AccessGuard;
-  constructor(db: D1Database, user: string, guard?: AccessGuard) {
+  constructor(db: MetadataDatabase, user: string, guard?: AccessGuard) {
     this.db = db;
     this.user = user;
     this.guard = guard;
@@ -148,7 +149,7 @@ export class Store {
     return this.insertMany([resource])[0];
   }
   insertMany(resources: Resource[]) {
-    const statements: D1PreparedStatement[] = [];
+    const statements: DatabaseStatement[] = [];
     // D1 limits each statement to 100 parameters; eight 12-column rows fit.
     for (let offset = 0; offset < resources.length; offset += 8) {
       const chunk = resources.slice(offset, offset + 8);
@@ -192,7 +193,7 @@ export class Store {
 
   async commit(
     revision: number,
-    statements: D1PreparedStatement[],
+    statements: DatabaseStatement[],
     operation = id(),
     uploadKey?: string,
   ) {

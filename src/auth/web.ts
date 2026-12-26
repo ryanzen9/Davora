@@ -1,4 +1,6 @@
 import { Hono, type Context } from "hono";
+import { getRuntime } from "../runtime/context.ts";
+import type { MetadataDatabase } from "../storage/types.ts";
 import type { AppEnv } from "./middleware.ts";
 import { validUsername, secretHash } from "./credentials.ts";
 import { hashPassword, verifyPassword, validPassword } from "./passwords.ts";
@@ -29,22 +31,25 @@ type Account = {
 };
 const ACCOUNT_COLUMNS =
   "id,username,role,auth_version AS authVersion,password_hash AS passwordHash,disabled_at AS disabledAt";
-const setupDone = (db: D1Database) =>
+const setupDone = (db: MetadataDatabase) =>
   db.prepare("SELECT id FROM instance_setup WHERE id=1").first();
 const unauthorized = (c: Context<AppEnv>) => c.json({ error: "Invalid username or password" }, 401);
 
 async function allowAttempt(c: Context<AppEnv>, purpose: string, username: string) {
-  const ip = c.req.header("CF-Connecting-IP") ?? "local";
+  const runtime = getRuntime(c);
+  const ip = runtime.requestOrigin(c.req.raw).clientIp;
   const window = Math.floor(Date.now() / 60000);
   const keys = await Promise.all([
     secretHash(purpose + ":ip:" + ip),
     secretHash(purpose + ":user:" + ip + ":" + username),
   ]);
-  const results = await c.env.DB.batch<{ attempts: number }>(
+  const results = await runtime.db.batch<{ attempts: number }>(
     keys.map((key) =>
-      c.env.DB.prepare(
-        "INSERT INTO auth_attempts(bucket,window,attempts) VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN min(attempts+1,21) ELSE 1 END,window=excluded.window RETURNING attempts",
-      ).bind(key, window),
+      runtime.db
+        .prepare(
+          "INSERT INTO auth_attempts(bucket,window,attempts) VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN min(attempts+1,21) ELSE 1 END,window=excluded.window RETURNING attempts",
+        )
+        .bind(key, window),
     ),
   );
   return (
@@ -59,9 +64,12 @@ function limited(c: Context<AppEnv>) {
 export const web = new Hono<AppEnv>();
 web.onError((_error, c) => c.json({ error: "Service unavailable" }, 503));
 web.use("*", webBoundary);
-web.get("/setup/status", async (c) => c.json({ initialized: !!(await setupDone(c.env.DB)) }));
+web.get("/setup/status", async (c) =>
+  c.json({ initialized: !!(await setupDone(getRuntime(c).db)) }),
+);
 web.post("/setup", async (c) => {
-  if (await setupDone(c.env.DB)) return c.json({ error: "Instance already initialized" }, 409);
+  const db = getRuntime(c).db;
+  if (await setupDone(db)) return c.json({ error: "Instance already initialized" }, 409);
   const body = await readObject(c);
   if (!body || !validUsername(body.username) || !validPassword(body.password))
     return c.json(
@@ -72,7 +80,6 @@ web.post("/setup", async (c) => {
   const account = { id: crypto.randomUUID(), username: body.username, role: "admin" as const };
   const passwordHash = await hashPassword(body.password);
   const token = sessionToken();
-  const db = c.env.DB;
   try {
     await db.batch([
       db
@@ -99,7 +106,7 @@ web.post("/auth/login", async (c) => {
   if (!body || !validUsername(body.username) || !validPassword(body.password))
     return unauthorized(c);
   if (!(await allowAttempt(c, "login", body.username))) return limited(c);
-  const db = c.env.DB;
+  const db = getRuntime(c).db;
   const account = await db
     .prepare("SELECT " + ACCOUNT_COLUMNS + " FROM users WHERE username=?")
     .bind(body.username)
@@ -137,11 +144,14 @@ web.get("/auth/me", requireWebSession, (c) =>
 );
 web.post("/auth/logout", requireWebSession, async (c) => {
   const actor = c.get("webPrincipal");
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      "INSERT INTO audit_events(kind,actor_id,subject_type,subject_id,subject_user_id) SELECT 'auth.logout',user_id,'user',user_id,user_id FROM web_sessions WHERE token_hash=?",
-    ).bind(actor.sessionHash),
-    c.env.DB.prepare("DELETE FROM web_sessions WHERE token_hash=?").bind(actor.sessionHash),
+  const db = getRuntime(c).db;
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO audit_events(kind,actor_id,subject_type,subject_id,subject_user_id) SELECT 'auth.logout',user_id,'user',user_id,user_id FROM web_sessions WHERE token_hash=?",
+      )
+      .bind(actor.sessionHash),
+    db.prepare("DELETE FROM web_sessions WHERE token_hash=?").bind(actor.sessionHash),
   ]);
   sessionCookie(c, "", 0);
   return c.body(null, 204);
@@ -152,7 +162,7 @@ web.patch("/auth/password", requireWebSession, async (c) => {
   if (!body || !validPassword(body.currentPassword) || !validPassword(body.newPassword))
     return c.json({ error: "Invalid password" }, 400);
   if (!(await allowAttempt(c, "password", principal.username))) return limited(c);
-  const db = c.env.DB;
+  const db = getRuntime(c).db;
   const hash = await db
     .prepare("SELECT password_hash FROM users WHERE id=?")
     .bind(principal.id)
