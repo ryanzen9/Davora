@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-26
+
+### Features
+
+- **web**: Add repository and blog links to sidebar (RYA-32) ([7529567](https://github.com/ryanzen9/Davora/commit/7529567101f20d67500c035ad651b0a26eb96c0d))
+- **upload**: Add progress bars and intermediate states for web uploads (RYA-29) ([cacc583](https://github.com/ryanzen9/Davora/commit/cacc583239b0a37314f7b958939988e7da97b715))
+- **public**: Expose selected files through a read-only public REST API (RYA-31) ([738a6b6](https://github.com/ryanzen9/Davora/commit/738a6b6537824091c936f3f470492d6c556f1b6a))
+- **standalone**: Serve Davora with Node.js, SQLite and disk storage (RYA-46) ([762c9e1](https://github.com/ryanzen9/Davora/commit/762c9e1ca3afff1f1601bdc9f0f90531aa4fc113))
+- **workerd**: Run the Worker locally with persistent D1 and R2 (RYA-47) ([3f5a297](https://github.com/ryanzen9/Davora/commit/3f5a2975d0594cc586d7d68ccdec854b124c3c34))
+- **compose**: Bootstrap persistent Standalone and workerd HTTPS services (RYA-48) ([5f1943c](https://github.com/ryanzen9/Davora/commit/5f1943c3a74500cf1e8c1998ce7d35a7dbb87297))
+- **release**: Ship multi-arch GHCR images and native Linux quick starts (RYA-49) ([28b98a2](https://github.com/ryanzen9/Davora/commit/28b98a28860f679087b78dc599075ee4ec9ee10a))
+
+### Bug Fixes
+
+- **upload**: Address review feedback on progress states and dialog guards (RYA-29) ([a584acb](https://github.com/ryanzen9/Davora/commit/a584acbc3aa5ae0305c7f7712447fdb5371b7a1e))
+- **public**: Address review findings on range handling and publish batching (RYA-31) ([8604f19](https://github.com/ryanzen9/Davora/commit/8604f191a12f67b65cd80b96ee2ac0facdd2152a))
+- **standalone**: Handle long transfers, cancellation and storage cleanup (RYA-46) ([bf27ac3](https://github.com/ryanzen9/Davora/commit/bf27ac3a2ffc4cd01a86d599bd99e4a4c9660325))
+- **workerd**: Validate startup, share migration parsing and bound shutdown (RYA-47) ([6a40ea0](https://github.com/ryanzen9/Davora/commit/6a40ea089d099bedba33934cc6f0d934fd0046be))
+
+### Refactoring
+
+- **runtime**: Abstract runtime and storage interfaces for Cloudflare baseline (RYA-43) ([28eacfc](https://github.com/ryanzen9/Davora/commit/28eacfc9db87c27a832396b67e1b71b5445c1f84))
+
+### Documentation
+
+- Compare Standalone, workerd and Cloudflare deployment paths ([19fbe3a](https://github.com/ryanzen9/Davora/commit/19fbe3a0be5b7ca89eb07f85e709d1221e3c9cb8))
 ## [0.1.0] - 2026-12-26
 
 ### Features
