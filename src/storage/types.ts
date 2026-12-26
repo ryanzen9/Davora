@@ -33,6 +33,11 @@ export interface ObjectGetOptions {
   range?: ObjectRange;
 }
 
+export interface ObjectStreamPutOptions extends ObjectPutOptions {
+  expectedLength?: number | null;
+  maxBytes?: number | null;
+}
+
 export interface StoredObjectMeta {
   size: number;
   contentType?: string | null;
@@ -50,6 +55,20 @@ export class ObjectStreamLengthError extends Error {
   }
 }
 
+export class ObjectQuotaExceededError extends Error {
+  constructor(message = "Storage quota exceeded") {
+    super(message);
+    this.name = "ObjectQuotaExceededError";
+  }
+}
+
+export class ObjectInsufficientStorageError extends Error {
+  constructor(message = "Insufficient storage") {
+    super(message);
+    this.name = "ObjectInsufficientStorageError";
+  }
+}
+
 export interface ObjectStorage {
   put(
     key: string,
@@ -62,6 +81,11 @@ export interface ObjectStorage {
     stream: ReadableStream<Uint8Array>,
     length: number,
     options?: ObjectPutOptions,
+  ): Promise<StoredObjectMeta | null>;
+  putUnboundedStream?(
+    key: string,
+    stream: ReadableStream<Uint8Array> | null,
+    options?: ObjectStreamPutOptions,
   ): Promise<StoredObjectMeta | null>;
   get(key: string, options?: ObjectGetOptions): Promise<StoredObject | null>;
   head(key: string): Promise<StoredObjectMeta | null>;

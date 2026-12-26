@@ -268,8 +268,28 @@ it("business modules stay decoupled from Cloudflare bindings and local host stor
     }
   }
 
-  const hostForbidden = ["node:fs", "node:sqlite", "better-sqlite3", "fs/promises"];
-  for (const file of listTsFiles("src")) {
+  const hostForbidden = [
+    "node:fs",
+    "node:sqlite",
+    "better-sqlite3",
+    "fs/promises",
+    "node:http",
+    "node:https",
+  ];
+  const workerFiles = [
+    "src/index.ts",
+    ...listTsFiles("src/api"),
+    ...listTsFiles("src/auth"),
+    ...listTsFiles("src/dav"),
+    ...listTsFiles("src/http"),
+    "src/runtime/cloudflare.ts",
+    "src/runtime/context.ts",
+    "src/runtime/maintenance.ts",
+    "src/runtime/types.ts",
+    "src/storage/cloudflare.ts",
+    "src/storage/types.ts",
+  ];
+  for (const file of workerFiles) {
     const source = readFileSync(file, "utf8");
     for (const dep of hostForbidden) {
       assert.ok(!source.includes(dep), `${file} must not import host dependency ${dep}`);

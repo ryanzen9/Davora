@@ -1,3 +1,4 @@
+import { ObjectQuotaExceededError, ObjectStreamLengthError } from "../storage/types.ts";
 import { DavError } from "./store.ts";
 
 export const MAX_BUFFERED_UPLOAD = 64 * 1024 * 1024;
@@ -210,4 +211,45 @@ export async function readUploadBounded(
     reader.releaseLock();
     if (!success) release();
   }
+}
+
+// Stream request bytes sequentially to a downstream sink so backpressure propagates
+// from disk I/O all the way to the HTTP socket without buffering the whole upload.
+export async function pipeUploadStream(
+  body: ReadableStream<Uint8Array> | null,
+  writeChunk: (chunk: Uint8Array) => Promise<void> | void,
+  options: { expectedLength?: number | null; maxBytes?: number | null } = {},
+): Promise<number> {
+  const { expectedLength = null, maxBytes = null } = options;
+  if (!body) {
+    if (expectedLength !== null && expectedLength > 0) throw new ObjectStreamLengthError();
+    return 0;
+  }
+  const reader = body.getReader();
+  let total = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const value = chunk.value;
+      if (!value.byteLength) continue;
+      total += value.byteLength;
+      if (expectedLength !== null && total > expectedLength) {
+        throw new ObjectStreamLengthError();
+      }
+      if (maxBytes !== null && total > maxBytes) {
+        throw new ObjectQuotaExceededError();
+      }
+      await writeChunk(value);
+    }
+  } catch (error) {
+    await cancelReader(reader);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  if (expectedLength !== null && total !== expectedLength) {
+    throw new ObjectStreamLengthError();
+  }
+  return total;
 }

@@ -201,6 +201,9 @@ export function runObjectStorageContract(
       const suffix = await files.get("sample", { range: { offset: 12, length: 4 } });
       assert.equal(await new Response(suffix!.body).text(), "cdef");
 
+      await files.put("sample", "replacement");
+      assert.equal((await files.head("sample"))?.contentType, null);
+      assert.equal((await files.get("sample"))?.contentType, null);
       await files.put("keep", "alive");
       await files.put("drop", "gone");
       await files.delete("empty");

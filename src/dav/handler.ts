@@ -1,6 +1,8 @@
 import type { Context } from "hono";
 import { getRuntime } from "../runtime/context.ts";
 import {
+  ObjectInsufficientStorageError,
+  ObjectQuotaExceededError,
   ObjectStreamLengthError,
   type DatabaseStatement,
   type StoredObjectMeta,
@@ -508,11 +510,17 @@ async function put(
   if (c.req.header("Content-Range")) throw new DavError(400, "Partial PUT unsupported");
   const { files } = getRuntime(c);
   const body = c.req.raw.body;
+  const unboundedStreaming = typeof files.putUnboundedStream === "function";
   const streaming =
-    declared !== null && declared > 0 && body !== null && files.canStreamKnownLength();
-  // Positive Content-Length streams when the storage adapter supports it;
-  // unknown lengths and adapters without streaming use the bounded 64 MiB buffer.
-  if (!streaming && declared !== null && declared > MAX_BUFFERED_UPLOAD)
+    !unboundedStreaming &&
+    declared !== null &&
+    declared > 0 &&
+    body !== null &&
+    files.canStreamKnownLength();
+  // Adapters with unbounded streaming (Standalone disk) handle both known- and
+  // unknown-length uploads via backpressured temp files. Otherwise positive
+  // Content-Length streams when supported and unknown lengths use the 64 MiB buffer.
+  if (!unboundedStreaming && !streaming && declared !== null && declared > MAX_BUFFERED_UPLOAD)
     throw new DavError(413, BUFFERED_UPLOAD_MESSAGE, UPLOAD_LIMIT_BUFFERED);
   const oldSize = resource?.size ?? 0;
   const allowance = await store.uploadAllowance(oldSize);
@@ -521,7 +529,7 @@ async function put(
   let bytes: Uint8Array<ArrayBuffer> | null = null;
   let staged = false;
   try {
-    if (!streaming)
+    if (!unboundedStreaming && !streaming)
       bytes = await readUploadBounded(
         c.req.raw,
         MAX_BUFFERED_UPLOAD,
@@ -532,7 +540,13 @@ async function put(
     await store.stage(key);
     staged = true;
     let stored: StoredObjectMeta | null;
-    if (streaming && declared !== null && body !== null) {
+    if (unboundedStreaming) {
+      stored = await files.putUnboundedStream!(key, body, {
+        contentType: type,
+        expectedLength: declared,
+        maxBytes: allowance,
+      });
+    } else if (streaming && declared !== null && body !== null) {
       stored = await files.putStream(key, body, declared, { contentType: type });
     } else {
       stored = await files.put(key, bytes ?? new Uint8Array(0), { contentType: type });
@@ -567,6 +581,10 @@ async function put(
     }
     if (error instanceof ObjectStreamLengthError)
       throw new DavError(400, "Content length mismatch", CONTENT_LENGTH_MISMATCH);
+    if (error instanceof ObjectQuotaExceededError)
+      throw new DavError(507, "Storage quota exceeded");
+    if (error instanceof ObjectInsufficientStorageError)
+      throw new DavError(507, "Insufficient storage");
     if (error instanceof DavError) throw error;
     throw error;
   } finally {
