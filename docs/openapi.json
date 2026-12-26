@@ -1696,7 +1696,7 @@
         ],
         "requestBody": {
           "required": true,
-          "description": "Raw whole-file bytes, max 16 MiB. Partial Content-Range is rejected.",
+          "description": "Raw whole-file bytes. Positive Content-Length is streamed when the runtime supports it (subject to platform request-body limits); buffered uploads without Content-Length or without streaming support are limited to 64 MiB. Partial Content-Range is rejected.",
           "content": {
             "application/octet-stream": {
               "schema": {
@@ -2402,7 +2402,7 @@
         ],
         "requestBody": {
           "required": true,
-          "description": "Raw whole-file bytes, max 16 MiB. Partial Content-Range is rejected.",
+          "description": "Raw whole-file bytes. Positive Content-Length is streamed when the runtime supports it (subject to platform request-body limits); buffered uploads without Content-Length or without streaming support are limited to 64 MiB. Partial Content-Range is rejected.",
           "content": {
             "application/octet-stream": {
               "schema": {
@@ -2791,6 +2791,9 @@
         "type": "object",
         "properties": {
           "error": {
+            "type": "string"
+          },
+          "code": {
             "type": "string"
           }
         },

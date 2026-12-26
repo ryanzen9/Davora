@@ -38,7 +38,7 @@
 2. 进入 **Files**，打开自己的目录并上传文件。在账户菜单的 **WebDAV connections** 创建设备凭据，保存只显示一次的密码。
 3. 在 Finder 按 ⌘K，输入连接详情中的地址，例如 `https://files.example.org/dav/`。使用用户名和设备密码登录。
 
-单文件上限 16 MiB。支持在线读写，不提供实时推送或离线同步。查看[客户端与故障排查](docs/usage.md)及[协议限制](docs/architecture.md)。
+带 Content-Length 的上传在运行时支持流式写入时会流式写入 R2，大小受 Cloudflare 请求体上限约束（Free/Pro 100 MB、Business 200 MB、Enterprise 最高 5 GB）；无 Content-Length 或运行时不支持流式写入时采用有界缓冲，上限 64 MiB。支持在线读写，不提供实时推送或离线同步。查看[客户端与故障排查](docs/usage.md)及[协议限制](docs/architecture.md)。
 
 ## 项目资料
 

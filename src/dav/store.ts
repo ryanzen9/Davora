@@ -16,9 +16,11 @@ export type Resource = {
 
 export class DavError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -262,6 +264,18 @@ export class Store {
       this.user,
       now(),
     ).run();
+  }
+
+  // Maximum allowed resulting size for a PUT of oldSize bytes in this space.
+  // Null means unlimited; when already over quota only equal/shrinking replaces fit.
+  async uploadAllowance(oldSize: number): Promise<number | null> {
+    const row = await this.statement(
+      "SELECT u.quota_bytes AS quota,z.used_bytes AS used FROM users u JOIN dav_usage z ON z.user_id=u.id WHERE u.id=?",
+      this.user,
+    ).first<{ quota: number | null; used: number }>();
+    if (!row) throw new DavError(503, "Storage quota unavailable");
+    if (row.quota === null) return null;
+    return Math.max(oldSize, row.quota - row.used + oldSize);
   }
 
   async requeueRetiredUpload(key: string) {

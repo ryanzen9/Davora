@@ -240,14 +240,19 @@ async function operation(
   const response = await inner.request(new Request(url(c, path), init), undefined, c.env);
   if (response.status >= 400) {
     const text = await response.text();
+    const code = response.headers.get("X-Davora-Error");
     const h = new Headers(response.headers);
+    h.delete("X-Davora-Error");
     h.set("Content-Type", "application/json");
     h.set("Cache-Control", "no-store");
     h.delete("Content-Length");
-    return new Response(JSON.stringify({ error: text || "File operation failed" }), {
-      status: response.status,
-      headers: h,
-    });
+    return new Response(
+      JSON.stringify({ error: text || "File operation failed", ...(code ? { code } : {}) }),
+      {
+        status: response.status,
+        headers: h,
+      },
+    );
   }
   const h = new Headers(response.headers);
   h.set("Cache-Control", "no-store");

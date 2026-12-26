@@ -35,6 +35,35 @@ describe("live management API client contract", () => {
       ),
     ).rejects.toThrow("Upload too large");
   });
+  test("distinguishes application JSON failures from platform HTML or empty 413", async () => {
+    const appError = await expectRawOk(
+      Response.json(
+        { error: "Upload exceeds the 64 MiB buffered limit", code: "upload_limit_buffered" },
+        { status: 413 },
+      ),
+    ).catch((error: unknown) => error);
+    expect(appError).toMatchObject({
+      status: 413,
+      code: "upload_limit_buffered",
+      detail: "Upload exceeds the 64 MiB buffered limit",
+      serverError: true,
+    });
+    for (const response of [
+      new Response("<html>413</html>", {
+        status: 413,
+        headers: { "Content-Type": "text/html" },
+      }),
+      new Response(null, { status: 413 }),
+    ]) {
+      const error = await expectRawOk(response).catch((failure: unknown) => failure);
+      expect(error).toMatchObject({
+        status: 413,
+        code: null,
+        detail: null,
+        serverError: false,
+      });
+    }
+  });
   test("SQLite date strings are interpreted as UTC, not device local time", () => {
     expect(parseServerDate("2026-12-24 12:30:00").toISOString()).toBe("2026-12-24T12:30:00.000Z");
     expect(formatDateTime("2026-12-24 12:30:00")).toContain("12:30");

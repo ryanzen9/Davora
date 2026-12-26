@@ -630,6 +630,7 @@ export interface components {
     schemas: {
         Error: {
             error: string;
+            code?: string;
         };
         LoginInput: {
             username: string;
@@ -1722,7 +1723,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        /** @description Raw whole-file bytes, max 16 MiB. Partial Content-Range is rejected. */
+        /** @description Raw whole-file bytes. Positive Content-Length is streamed when the runtime supports it (subject to platform request-body limits); buffered uploads without Content-Length or without streaming support are limited to 64 MiB. Partial Content-Range is rejected. */
         requestBody: {
             content: {
                 "application/octet-stream": string;
@@ -2057,7 +2058,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description Raw whole-file bytes, max 16 MiB. Partial Content-Range is rejected. */
+        /** @description Raw whole-file bytes. Positive Content-Length is streamed when the runtime supports it (subject to platform request-body limits); buffered uploads without Content-Length or without streaming support are limited to 64 MiB. Partial Content-Range is rejected. */
         requestBody: {
             content: {
                 "application/octet-stream": string;

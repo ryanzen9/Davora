@@ -111,7 +111,8 @@ import {
   renameFile,
   moveOrCopyFile,
   deleteFile,
-  uploadFile,
+  uploadFiles,
+  uploadErrorMessage,
   replaceFile,
   downloadFile,
   resourceQueryKey,
@@ -471,19 +472,12 @@ export function FilesPage() {
             e.target.value = "";
             if (!folderId || !files.length || !editable) return;
             void mutate(async () => {
-              let done = 0;
-              for (const file of files) {
-                try {
-                  await uploadFile(folderId, file);
-                  done++;
-                } catch (err) {
-                  toast.error(file.name + ": " + errorMessage(err));
-                  if (err instanceof ApiError && err.status === 401) break;
-                }
-              }
-              if (done)
+              const result = await uploadFiles(folderId, files, {
+                onFileError: (_file, message) => toast.error(message),
+              });
+              if (result.uploaded)
                 toast.success(
-                  `Uploaded ${done} of ${files.length} file${files.length === 1 ? "" : "s"}`,
+                  `Uploaded ${result.uploaded} of ${files.length} file${files.length === 1 ? "" : "s"}`,
                 );
             });
           }}
@@ -1044,8 +1038,8 @@ export function FilesPage() {
           <DialogHeader>
             <DialogTitle>Replace {replacement?.resource.name}?</DialogTitle>
             <DialogDescription>
-              Choose a new local file (maximum 16 MiB). This replaces the selected file's content
-              only, using its current displayed version.
+              Choose a new local file. This replaces the selected file's content only, using its
+              current displayed version.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -1054,7 +1048,13 @@ export function FilesPage() {
               e.preventDefault();
               if (!replacement?.file) return;
               const { resource, file } = replacement;
-              void mutate(() => replaceFile(resource, file), "File content replaced").then((ok) => {
+              void mutate(async () => {
+                try {
+                  await replaceFile(resource, file);
+                } catch (error) {
+                  throw new Error(uploadErrorMessage(error, resource.name));
+                }
+              }, "File content replaced").then((ok) => {
                 if (ok) setReplacement(null);
               });
             }}
@@ -1068,6 +1068,7 @@ export function FilesPage() {
                 disabled={busy}
                 onChange={(e) => {
                   const file = e.target.files?.[0] ?? null;
+                  setError("");
                   setReplacement((current) => (current ? { ...current, file } : null));
                 }}
               />
