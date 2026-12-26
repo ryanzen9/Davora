@@ -434,8 +434,9 @@ function rangeOf(value: string, size: number) {
 }
 async function download(c: Ctx, resource: Resource) {
   if (resource.kind !== "file") throw new DavError(405, "Use PROPFIND for collections");
+  const preview = c.get("preview");
   const headers = new Headers({
-    "Content-Type": resource.content_type ?? "application/octet-stream",
+    "Content-Type": preview?.mime ?? resource.content_type ?? "application/octet-stream",
     "Content-Length": String(resource.size),
     ETag: etag(resource),
     "Last-Modified": new Date(resource.modified_at).toUTCString(),
@@ -443,7 +444,7 @@ async function download(c: Ctx, resource: Resource) {
     "Cache-Control": "private, no-cache",
     Vary: "Authorization",
     "X-Content-Type-Options": "nosniff",
-    "Content-Disposition": "attachment",
+    "Content-Disposition": preview ? "inline" : "attachment",
     "Content-Security-Policy": "sandbox",
   });
   if (checkConditions(c.req.raw, resource, true) === 304) {

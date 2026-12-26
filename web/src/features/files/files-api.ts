@@ -120,6 +120,7 @@ export async function deleteFile(resource: Resource) {
 // OpenAPI represents binary payloads as strings. Pass the actual File to fetch to
 // preserve raw bytes, including zero-length files; never encode JSON or multipart.
 export const contentUrl = (id: string) => `/api/v1/resources/${encodeURIComponent(id)}/content`;
+export const previewContentUrl = (id: string) => `${contentUrl(id)}?preview=1`;
 export const uploadUrl = (parentId: string, name: string) =>
   `/api/v1/resources/upload?${new URLSearchParams({ parentId, name })}`;
 function contentHeaders(file: File): Record<string, string> {

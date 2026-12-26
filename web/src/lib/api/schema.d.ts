@@ -1979,7 +1979,10 @@ export interface operations {
     };
     downloadResource: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When "1", serve signature-verified safe media with an accurate MIME type and inline disposition for read-only preview. Conflicting or active types return 415 and files over preview limits return 413. Default downloads and WebDAV remain attachments. */
+                preview?: "1";
+            };
             header?: {
                 Range?: string;
                 "If-None-Match"?: string;
