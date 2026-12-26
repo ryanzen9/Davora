@@ -1,7 +1,7 @@
 name: davora-standalone
 services:
   davora:
-    image: ${DAVORA_STANDALONE_IMAGE:-ghcr.io/ryanzen9/davora-standalone:0.1.0}
+    image: ${DAVORA_STANDALONE_IMAGE:-ghcr.io/ryanzen9/davora-standalone:0.2.0}
     pull_policy: ${DAVORA_PULL_POLICY:-never}
     build:
       context: .

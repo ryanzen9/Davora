@@ -1,7 +1,7 @@
 name: davora-workerd
 services:
   davora:
-    image: ${DAVORA_WORKERD_IMAGE:-ghcr.io/ryanzen9/davora-workerd:0.1.0}
+    image: ${DAVORA_WORKERD_IMAGE:-ghcr.io/ryanzen9/davora-workerd:0.2.0}
     pull_policy: ${DAVORA_PULL_POLICY:-never}
     build:
       context: .
