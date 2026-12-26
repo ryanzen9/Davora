@@ -98,7 +98,7 @@ import {
   SheetDescription,
 } from "@/components/ui/sheet";
 import { useSession } from "@/lib/api/session";
-import { ApiError, errorMessage } from "@/lib/api/client";
+import { errorMessage } from "@/lib/api/client";
 import type { Category, Resource, Sort } from "@/lib/api/types";
 import { formatBytes, formatDate } from "@/lib/format";
 import {
@@ -113,6 +113,7 @@ import {
   deleteFile,
   uploadFiles,
   uploadErrorMessage,
+  mutationErrorMessage,
   replaceFile,
   downloadFile,
   resourceQueryKey,
@@ -245,7 +246,11 @@ export function FilesPage() {
     setPaging({ key: pagingKey, cursors: [undefined] });
     await queryClient.invalidateQueries({ queryKey: ["session", session.id] });
   };
-  const mutate = async (fn: () => Promise<void>, message?: string) => {
+  const mutate = async (
+    fn: () => Promise<void>,
+    message?: string,
+    formatError?: (error: unknown) => string,
+  ) => {
     if (busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
@@ -255,10 +260,7 @@ export function FilesPage() {
       if (message) toast.success(message);
       return true;
     } catch (e) {
-      const detail =
-        e instanceof ApiError && (e.status === 412 || e.status === 428)
-          ? errorMessage(e) + " Close this dialog and reopen the item to use its refreshed version."
-          : errorMessage(e);
+      const detail = mutationErrorMessage(e, formatError);
       setError(detail);
       toast.error(detail);
       return false;
@@ -1048,13 +1050,11 @@ export function FilesPage() {
               e.preventDefault();
               if (!replacement?.file) return;
               const { resource, file } = replacement;
-              void mutate(async () => {
-                try {
-                  await replaceFile(resource, file);
-                } catch (error) {
-                  throw new Error(uploadErrorMessage(error, resource.name));
-                }
-              }, "File content replaced").then((ok) => {
+              void mutate(
+                () => replaceFile(resource, file),
+                "File content replaced",
+                (error) => uploadErrorMessage(error, resource.name, "replace"),
+              ).then((ok) => {
                 if (ok) setReplacement(null);
               });
             }}

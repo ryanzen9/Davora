@@ -1,4 +1,4 @@
-import { ApiError, api, expectData, expectOk, expectRawOk } from "@/lib/api/client";
+import { ApiError, api, errorMessage, expectData, expectOk, expectRawOk } from "@/lib/api/client";
 import type { Category, Resource, Sort } from "@/lib/api/types";
 
 export const PAGE_SIZE = 50;
@@ -167,7 +167,7 @@ export async function uploadFiles(
       await uploadFile(parentId, file, options.request ?? fetch);
       uploaded++;
     } catch (error) {
-      const message = uploadErrorMessage(error, file.name);
+      const message = uploadErrorMessage(error, file.name, "create");
       failed.push({ file, message });
       options.onFileError?.(file, message);
       if (error instanceof ApiError && error.status === 401) break;
@@ -175,7 +175,12 @@ export async function uploadFiles(
   }
   return { uploaded, failed };
 }
-export function uploadErrorMessage(error: unknown, fileName?: string): string {
+export type UploadOperation = "create" | "replace";
+export function uploadErrorMessage(
+  error: unknown,
+  fileName?: string,
+  operation: UploadOperation = "replace",
+): string {
   const prefix = fileName ? `${fileName}: ` : "";
   if (!(error instanceof ApiError)) {
     return (
@@ -218,10 +223,10 @@ export function uploadErrorMessage(error: unknown, fileName?: string): string {
         "A conflicting change occurred. Refresh to confirm the current file, then try again."
       );
     case 412:
-      return (
-        prefix +
-        "The file version changed. Refresh to confirm the latest version before replacing it again."
-      );
+      return operation === "create"
+        ? prefix + "A file with this name already exists. Rename it or use Replace file."
+        : prefix +
+            "The file version changed. Refresh to confirm the latest version before replacing it again.";
     case 423:
       return (
         prefix +
@@ -234,6 +239,12 @@ export function uploadErrorMessage(error: unknown, fileName?: string): string {
     case 403:
       return prefix + "You do not have permission to upload here. Check access and try again.";
     case 503:
+      if (error.code === "upload_buffer_busy") {
+        return (
+          prefix +
+          "The server is busy handling other uploads. Wait a moment and try again; refresh to confirm whether the file was saved if unsure."
+        );
+      }
       return (
         prefix +
         "The upload result is uncertain because the service is unavailable. Refresh to confirm whether the file was saved before retrying."
@@ -241,6 +252,15 @@ export function uploadErrorMessage(error: unknown, fileName?: string): string {
     default:
       return prefix + "The upload failed. Refresh to confirm the current file, then try again.";
   }
+}
+export function mutationErrorMessage(
+  error: unknown,
+  formatError?: (error: unknown) => string,
+): string {
+  const detail = formatError ? formatError(error) : errorMessage(error);
+  return error instanceof ApiError && (error.status === 412 || error.status === 428)
+    ? detail + " Close this dialog and reopen the item to use its refreshed version."
+    : detail;
 }
 export function downloadFile(resource: Resource) {
   const anchor = document.createElement("a");

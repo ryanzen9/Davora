@@ -5,6 +5,7 @@ import {
   type FileRequest,
   categoryOf,
   contentUrl,
+  mutationErrorMessage,
   replaceFile,
   resourceQueryKey,
   uploadErrorMessage,
@@ -93,7 +94,7 @@ describe("live files adapter", () => {
         if (replace) await replaceFile(fileResource, file, request);
         else await uploadFile("folder-1", file, request);
       } catch (error) {
-        return uploadErrorMessage(error, name);
+        return uploadErrorMessage(error, name, replace ? "replace" : "create");
       }
       throw new Error("expected upload to fail");
     };
@@ -171,18 +172,109 @@ describe("live files adapter", () => {
     expect(await attempt(Response.json({ error: "Conflict" }, { status: 409 }))).toContain(
       "Refresh to confirm",
     );
-    expect(await attempt(Response.json({ error: "Stale" }, { status: 412 }))).toContain(
-      "version changed",
+    const createConflict = await attempt(
+      Response.json({ error: "Request precondition failed" }, { status: 412 }),
+      "duplicate.bin",
+      false,
     );
+    expect(createConflict).toContain("duplicate.bin:");
+    expect(createConflict).toContain("already exists");
+    expect(createConflict).toContain("Rename it or use Replace file");
+    expect(createConflict).not.toContain("version changed");
+    expect(
+      await attempt(
+        Response.json({ error: "Request precondition failed" }, { status: 412 }),
+        "replace.bin",
+        true,
+      ),
+    ).toContain("version changed");
     expect(await attempt(Response.json({ error: "Locked" }, { status: 423 }))).toContain("locked");
     expect(await attempt(Response.json({ error: "Unavailable" }, { status: 503 }))).toContain(
       "Refresh to confirm",
     );
+    const busy = await attempt(
+      Response.json(
+        { error: "Upload buffer is busy; retry shortly", code: "upload_buffer_busy" },
+        { status: 503 },
+      ),
+      "busy.bin",
+    );
+    expect(busy).toContain("server is busy handling other uploads");
+    expect(busy).toContain("try again");
+    expect(busy).not.toContain("quota");
+    expect(busy).not.toContain("smaller");
     const network = await attempt(
       Promise.reject(new TypeError("Failed to fetch")) as unknown as Response,
     );
     expect(network).toContain("Refresh to confirm");
     expect(network).not.toContain("Failed to fetch");
+  });
+  test("replace conflicts keep ApiError guidance and reopening submits the refreshed ETag", async () => {
+    const file = new File(["new"], "replace.bin");
+    const stale = { ...fileResource, etag: '"old-version"' };
+    const seen: (string | null)[] = [];
+    let calls = 0;
+    const request: FileRequest = async (_url, init) => {
+      const ifMatch = new Headers(init?.headers).get("If-Match");
+      seen.push(ifMatch);
+      calls++;
+      if (calls === 1)
+        return Response.json({ error: "Request precondition failed" }, { status: 412 });
+      return new Response(null, { status: 204 });
+    };
+    let caught: unknown;
+    try {
+      await replaceFile(stale, file, request);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    expect((caught as ApiError).status).toBe(412);
+    expect((caught as ApiError).code).toBeNull();
+    const message = mutationErrorMessage(caught, (error) =>
+      uploadErrorMessage(error, "replace.bin", "replace"),
+    );
+    expect(message).toContain("replace.bin:");
+    expect(message).toContain("version changed");
+    expect(message).toContain(
+      "Close this dialog and reopen the item to use its refreshed version.",
+    );
+    expect(calls).toBe(1);
+    expect(seen).toEqual(['"old-version"']);
+
+    // Closing and reopening from the refreshed list supplies the new If-Match.
+    await replaceFile({ ...fileResource, etag: '"new-version"' }, file, request);
+    expect(calls).toBe(2);
+    expect(seen).toEqual(['"old-version"', '"new-version"']);
+
+    let missingPrecondition: unknown;
+    const missingRequest: FileRequest = async () =>
+      Response.json({ error: "If-Match required" }, { status: 428 });
+    try {
+      await replaceFile(stale, file, missingRequest);
+    } catch (error) {
+      missingPrecondition = error;
+    }
+    expect(missingPrecondition).toBeInstanceOf(ApiError);
+    expect(
+      mutationErrorMessage(missingPrecondition, (error) =>
+        uploadErrorMessage(error, "replace.bin", "replace"),
+      ),
+    ).toContain("Close this dialog and reopen the item to use its refreshed version.");
+  });
+  test("batch upload reports duplicate names as create conflicts", async () => {
+    const errors: string[] = [];
+    const request: FileRequest = async () =>
+      Response.json({ error: "Request precondition failed" }, { status: 412 });
+    const result = await uploadFiles("folder-1", [new File(["x"], "duplicate.bin")], {
+      request,
+      onFileError: (_file, message) => errors.push(message),
+    });
+    expect(result.uploaded).toBe(0);
+    expect(result.failed).toHaveLength(1);
+    expect(errors[0]).toContain("duplicate.bin:");
+    expect(errors[0]).toContain("already exists");
+    expect(errors[0]).not.toContain("version changed");
   });
   test("batch upload keeps per-file feedback and counts successes", async () => {
     const files = [

@@ -5,6 +5,7 @@ import app from "../src/index.ts";
 import { applyMigrations } from "./migrations.ts";
 import { collectObjects } from "../src/dav/gc.ts";
 import { secretHash } from "../src/auth/credentials.ts";
+import { isolateUploadBufferBudget, readUploadBounded } from "../src/dav/upload.ts";
 
 const LIMIT = 64 * 1024 * 1024;
 const ALICE_TOKEN = "dv_" + "a".repeat(64);
@@ -12,6 +13,7 @@ const BOB_TOKEN = "dv_" + "b".repeat(64);
 const GRANT_TOKEN = "dv_" + "c".repeat(64);
 const basic = (username: string, secret: string) => "Basic " + btoa(username + ":" + secret);
 const aliceAuth = basic("alice", ALICE_TOKEN);
+const bobAuth = basic("bob", BOB_TOKEN);
 const grantAuth = basic("bob", GRANT_TOKEN);
 
 class TestFixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
@@ -675,6 +677,230 @@ it("quota pre-checks cover exact use, overwrite deltas, shrinking and shared own
         ]);
       }
     });
+  } finally {
+    await dispose();
+  }
+});
+
+function fixedChunkStream(totalMiB: number, chunk: Uint8Array, onCancel?: () => void) {
+  let sent = 0;
+  return new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (sent >= totalMiB) {
+          controller.close();
+          return;
+        }
+        sent++;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        onCancel?.();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+function byteSize(value: unknown) {
+  if (value instanceof Uint8Array) return value.byteLength;
+  if (value instanceof ArrayBuffer) return value.byteLength;
+  if (typeof value === "string") return new TextEncoder().encode(value).byteLength;
+  return 0;
+}
+
+it("buffered uploads grow without 64 MiB rounding and share an isolate memory budget", async (t) => {
+  const { env, dispose } = await setup();
+  try {
+    await t.test("a 33 MiB unknown-length buffer does not reserve 64 MiB", async () => {
+      const chunk = new Uint8Array(1024 * 1024);
+      const bytes = await readUploadBounded(
+        new Request("https://davora.test/dav/check.bin", {
+          method: "PUT",
+          body: fixedChunkStream(33, chunk),
+          duplex: "half",
+        } as RequestInit & { duplex: "half" }),
+        LIMIT,
+        null,
+        null,
+      );
+      assert.equal(bytes.byteLength, 33 * 1024 * 1024);
+      assert.ok(
+        bytes.buffer.byteLength <= 36 * 1024 * 1024,
+        "backing capacity=" + bytes.buffer.byteLength,
+      );
+    });
+
+    await t.test(
+      "two 33 MiB uploads overlap within budget and both commit in separate spaces",
+      async () => {
+        assert.equal(isolateUploadBufferBudget.used, 0);
+        const chunk = new Uint8Array(1024 * 1024);
+        let signalA!: () => void;
+        const aAtPut = new Promise<void>((resolve) => {
+          signalA = resolve;
+        });
+        let releaseA!: () => void;
+        const aGate = new Promise<void>((resolve) => {
+          releaseA = resolve;
+        });
+        let aReleased = false;
+        const bindingsA = {
+          ...env,
+          FILES: {
+            put: async (
+              _key: string,
+              value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob | null,
+            ) => {
+              signalA();
+              await aGate;
+              aReleased = true;
+              return { size: byteSize(value) } as R2Object;
+            },
+          } as unknown as R2Bucket,
+        } as Env;
+        const bindingsB = {
+          ...env,
+          FILES: {
+            put: async (
+              _key: string,
+              value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob | null,
+            ) => ({ size: byteSize(value) }) as R2Object,
+          } as unknown as R2Bucket,
+        } as Env;
+        const promiseA = streamPut(
+          env,
+          "/parallel-a.bin",
+          fixedChunkStream(33, chunk),
+          {},
+          bobAuth,
+          bindingsA,
+        );
+        try {
+          await aAtPut;
+          assert.ok(isolateUploadBufferBudget.used >= 33 * 1024 * 1024);
+          const resB = await streamPut(
+            env,
+            "/parallel-b.bin",
+            fixedChunkStream(33, chunk),
+            {},
+            aliceAuth,
+            bindingsB,
+          );
+          assert.equal(resB.status, 201, await resB.clone().text());
+          assert.equal(aReleased, false, "B finished while A still held its buffer");
+          assert.ok(isolateUploadBufferBudget.used < 40 * 1024 * 1024);
+        } finally {
+          releaseA();
+        }
+        const resA = await promiseA;
+        assert.equal(resA.status, 201, await resA.clone().text());
+        assert.equal(aReleased, true);
+        assert.equal(isolateUploadBufferBudget.used, 0);
+        const rows = await env.DB.prepare(
+          "SELECT user_id,path,size FROM dav_resources WHERE path IN ('/parallel-a.bin','/parallel-b.bin') ORDER BY user_id",
+        ).all<{ user_id: string; path: string; size: number }>();
+        assert.deepEqual(rows.results, [
+          { user_id: "a", path: "/parallel-b.bin", size: 33 * 1024 * 1024 },
+          { user_id: "b", path: "/parallel-a.bin", size: 33 * 1024 * 1024 },
+        ]);
+      },
+    );
+
+    await t.test(
+      "two 60 MiB uploads exceed budget: one returns 503, preserves old content and recovers",
+      async () => {
+        assert.equal(isolateUploadBufferBudget.used, 0);
+        const old = await put(env, "/budget-old.bin", "old-content", {}, aliceAuth);
+        assert.equal(old.status, 201, await old.clone().text());
+        const oldBefore = await get(env, "/budget-old.bin", aliceAuth);
+        const oldEtag = oldBefore.headers.get("ETag")!;
+        const oldText = await oldBefore.text();
+        const chunk = new Uint8Array(1024 * 1024);
+        let signalA!: () => void;
+        const aAtPut = new Promise<void>((resolve) => {
+          signalA = resolve;
+        });
+        let releaseA!: () => void;
+        const aGate = new Promise<void>((resolve) => {
+          releaseA = resolve;
+        });
+        const bindingsA = {
+          ...env,
+          FILES: {
+            put: async (
+              _key: string,
+              value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob | null,
+            ) => {
+              signalA();
+              await aGate;
+              return { size: byteSize(value) } as R2Object;
+            },
+          } as unknown as R2Bucket,
+        } as Env;
+        let bWrites = 0;
+        const bindingsB = {
+          ...env,
+          FILES: {
+            put: async () => {
+              bWrites++;
+              throw new Error("B must fail before writing R2");
+            },
+          } as unknown as R2Bucket,
+        } as Env;
+        let bCancelled = false;
+        const promiseA = streamPut(
+          env,
+          "/budget-a60.bin",
+          fixedChunkStream(60, chunk),
+          {},
+          bobAuth,
+          bindingsA,
+        );
+        try {
+          await aAtPut;
+          assert.equal(isolateUploadBufferBudget.used, 60 * 1024 * 1024);
+          const resB = await streamPut(
+            env,
+            "/budget-old.bin",
+            fixedChunkStream(60, chunk, () => {
+              bCancelled = true;
+            }),
+            { "If-Match": oldEtag },
+            aliceAuth,
+            bindingsB,
+          );
+          assert.equal(resB.status, 503, await resB.clone().text());
+          assert.match(await resB.text(), /Upload buffer is busy/);
+          assert.equal(resB.headers.get("X-Davora-Error"), "upload_buffer_busy");
+          assert.equal(bCancelled, true);
+          assert.equal(bWrites, 0);
+          assert.equal(isolateUploadBufferBudget.used, 60 * 1024 * 1024);
+          const oldAfter = await get(env, "/budget-old.bin", aliceAuth);
+          assert.equal(oldAfter.headers.get("ETag"), oldEtag);
+          assert.equal(await oldAfter.text(), oldText);
+        } finally {
+          releaseA();
+        }
+        const resA = await promiseA;
+        assert.equal(resA.status, 201, await resA.clone().text());
+        assert.equal(isolateUploadBufferBudget.used, 0);
+        const recoveredReal = await streamPut(
+          env,
+          "/budget-recovered-real.bin",
+          fixedChunkStream(1, chunk),
+          {},
+          aliceAuth,
+          env,
+        );
+        assert.equal(recoveredReal.status, 201, await recoveredReal.clone().text());
+        assert.equal(isolateUploadBufferBudget.used, 0);
+        const restored = await env.DB.prepare(
+          "SELECT path FROM dav_resources WHERE user_id='a' AND path='/budget-recovered-real.bin'",
+        ).first<{ path: string }>();
+        assert.equal(restored?.path, "/budget-recovered-real.bin");
+      },
+    );
   } finally {
     await dispose();
   }

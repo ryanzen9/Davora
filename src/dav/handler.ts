@@ -33,7 +33,9 @@ import {
   INVALID_CONTENT_LENGTH,
   MAX_BUFFERED_UPLOAD,
   UPLOAD_LIMIT_BUFFERED,
+  isolateUploadBufferBudget,
   readUploadBounded,
+  releaseUploadBuffer,
 } from "./upload.ts";
 
 type Ctx = Context<AppEnv>;
@@ -514,12 +516,20 @@ async function put(
   const allowance = await store.uploadAllowance(oldSize);
   if (declared !== null && allowance !== null && declared > allowance)
     throw new DavError(507, "Storage quota exceeded");
-  const bytes = streaming
-    ? null
-    : await readUploadBounded(c.req.raw, MAX_BUFFERED_UPLOAD, allowance, declared);
-  await store.stage(key);
+  let bytes: Uint8Array<ArrayBuffer> | null = null;
+  let staged = false;
   let mismatch: DavError | null = null;
   try {
+    if (!streaming)
+      bytes = await readUploadBounded(
+        c.req.raw,
+        MAX_BUFFERED_UPLOAD,
+        allowance,
+        declared,
+        isolateUploadBufferBudget,
+      );
+    await store.stage(key);
+    staged = true;
     let stored: R2Object | null;
     if (streaming && declared !== null && body !== null) {
       const stream = new FixedLengthStream(declared);
@@ -574,10 +584,12 @@ async function put(
     await store.commit(revision, [operation, store.touch(parent)], id(), key);
     return new Response(null, { status: resource ? 204 : 201, headers: { ETag: etag(next) } });
   } catch (error) {
-    try {
-      await store.requeueRetiredUpload(key);
-    } catch {
-      /* preserve original failure and durable GC marker */
+    if (staged) {
+      try {
+        await store.requeueRetiredUpload(key);
+      } catch {
+        /* preserve original failure and durable GC marker */
+      }
     }
     if (mismatch) throw mismatch;
     if (error instanceof DavError) throw error;
@@ -588,6 +600,8 @@ async function put(
     )
       throw new DavError(400, "Content length mismatch", CONTENT_LENGTH_MISMATCH);
     throw error;
+  } finally {
+    if (bytes) releaseUploadBuffer(bytes);
   }
 }
 
