@@ -1,7 +1,7 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import { tmpdir } from "node:os";
@@ -449,4 +449,90 @@ it("enforces trustProxy boundary and computes next 03:00 UTC maintenance delay",
     await trusted.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it("allows active long uploads, detaches rejected bodies and closes SQLite on startup failure", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "davora-startup-"));
+  let server: Awaited<ReturnType<typeof createStandaloneServer>> | undefined;
+  t.after(async () => {
+    await server?.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const staticDir = join(dir, "web", "dist");
+  const options = {
+    port: 0,
+    filesDir: join(dir, "files"),
+    staticDir,
+    dbPath: join(dir, "davora.sqlite"),
+  };
+  await assert.rejects(
+    createStandaloneServer({ ...options, dbPath: join(staticDir, "private.sqlite") }),
+    /must not overlap/,
+  );
+  await mkdir(staticDir, { recursive: true });
+  const create = t.mock.method(http, "createServer");
+  server = await createStandaloneServer(options);
+  const origin = server.origin;
+  const native = create.mock.calls[0].result!;
+  assert.equal(native.requestTimeout, 0);
+  assert.equal(native.timeout, 300_000);
+  assert.ok(native.headersTimeout > 0);
+
+  const dbPath = join(dir, "failed.sqlite");
+  await assert.rejects(
+    createStandaloneServer({ ...options, dbPath, port: server.port, filesDir: join(dir, "other") }),
+    { code: "EADDRINUSE" },
+  );
+  await assert.rejects(readFile(dbPath + "-wal"), { code: "ENOENT" });
+  await assert.rejects(
+    createStandaloneServer({
+      ...options,
+      dbPath,
+      tls: { cert: "invalid", key: "invalid" },
+      filesDir: join(dir, "other"),
+    }),
+  );
+  await assert.rejects(readFile(dbPath + "-wal"), { code: "ENOENT" });
+
+  // Fail before the pipeline takes ownership of the open static file.
+  await writeFile(join(staticDir, "large.bin"), Buffer.alloc(256 * 1024));
+  const cancel = t.mock.method(ReadableStream.prototype, "cancel");
+  native.prependOnceListener("request", (_req: http.IncomingMessage, res: http.ServerResponse) => {
+    t.mock.method(
+      res,
+      "setHeader",
+      () => {
+        throw new Error("header failure");
+      },
+      { times: 1 },
+    );
+  });
+  const rejected = await request(origin, "GET", "/large.bin");
+  assert.equal(rejected.status, 503);
+  assert.equal(cancel.mock.callCount(), 1);
+  cancel.mock.restore();
+
+  // Hold the body until the server sends the rejection, then exercise the drain.
+  let incoming: http.IncomingMessage | undefined;
+  native.prependOnceListener("request", (req: http.IncomingMessage) => {
+    incoming = req;
+  });
+  await new Promise<void>((resolve, reject) => {
+    const req = http.request(
+      origin + "/dav/denied",
+      { method: "PUT", headers: { "Content-Length": 1048576 } },
+      (res) => {
+        res.resume();
+        if (!incoming || res.statusCode !== 400)
+          return reject(new Error("expected HTTPS rejection"));
+        incoming.once("end", resolve);
+        incoming.once("close", () => {
+          if (!incoming?.complete) reject(new Error("drain stalled"));
+        });
+        req.end(Buffer.alloc(1048576));
+      },
+    );
+    req.on("error", reject);
+    req.flushHeaders();
+  });
 });

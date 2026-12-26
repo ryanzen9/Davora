@@ -156,8 +156,17 @@ it("disk storage rejects path traversal, reserved prefixes, and symlink escapes;
     await writeFile(join(tempDir, ".upload-stale-1.tmp"), "partial");
     await writeFile(join(tempDir, ".upload-stale-2.meta.tmp"), "{}");
     await writeFile(join(tempDir, "keep-me.txt"), "ok");
+    const stageDir = join(filesDir, ".stage");
+    await writeFile(join(stageDir, ".upload-interrupted.tmp"), "partial");
+    await symlink(secretPath, join(stageDir, ".upload-link.tmp"));
+    await assert.rejects(storage.put(".stage/object", "x"), DiskPathError);
     const removed = await storage.cleanStaleTempFiles();
-    assert.equal(removed, 2);
+    assert.deepEqual(await readdir(stageDir), [".upload-link.tmp"]);
+    assert.equal(await storage.cleanStaleTempFiles(), 0);
+    const download = loaded!.body;
+    await Promise.resolve();
+    await download.cancel();
+    assert.equal(removed, 3);
     assert.deepEqual(await readdir(tempDir), ["keep-me.txt"]);
   } finally {
     await rm(dir, { recursive: true, force: true });

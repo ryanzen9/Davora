@@ -67,7 +67,7 @@ function parseKeySegments(key: string): string[] {
   if (segments.some((seg) => !seg || seg === "." || seg === "..")) {
     throw new DiskPathError("Path traversal segment rejected");
   }
-  if (segments[0] === ".tmp" || segments[0] === ".meta") {
+  if (segments[0] === ".tmp" || segments[0] === ".meta" || segments[0] === ".stage") {
     throw new DiskPathError("Reserved storage prefix rejected");
   }
   return segments;
@@ -193,23 +193,25 @@ function streamWindow(
       },
     });
   }
-  let fh: FileHandle | null = null;
+  let opening: Promise<FileHandle> | undefined;
   let position = offset;
   let remaining = length;
   let closed = false;
   const closeHandle = async () => {
     if (closed) return;
     closed = true;
-    const current = fh;
-    fh = null;
-    await current?.close().catch(() => {});
+    await opening?.then((handle) => handle.close()).catch(() => {});
   };
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
-        if (!fh) {
-          fh = await open(filePath, constants.O_RDONLY | NOFOLLOW);
+        const first = !opening;
+        opening ??= open(filePath, constants.O_RDONLY | NOFOLLOW);
+        const fh = await opening;
+        if (closed) return;
+        if (first) {
           const st = await fh.stat();
+          if (closed) return;
           if (!st.isFile()) throw new DiskPathError("Unsafe target in storage path");
           if (offset >= st.size) {
             await closeHandle();
@@ -226,6 +228,7 @@ function streamWindow(
         const toRead = Math.min(READ_CHUNK_SIZE, remaining);
         const buf = new Uint8Array(toRead);
         const { bytesRead } = await fh.read(buf, 0, toRead, position);
+        if (closed) return;
         if (bytesRead <= 0) {
           await closeHandle();
           controller.close();
@@ -258,17 +261,25 @@ export function createDiskObjectStorage(options: DiskObjectStorageOptions): Disk
   const writeChunk = options.writeChunkHook ?? defaultWriteChunk;
   const renameFile = options.renameHook ?? rename;
 
+  const stageDir = join(rootReal, ".stage");
+
   async function cleanStaleTempFiles(): Promise<number> {
+    const removed = await sweepUploads(tempReal);
+    if (stageDir === tempReal || !(await ensureSafeDirectory(stageDir, false))) return removed;
+    return removed + (await sweepUploads(stageDir));
+  }
+
+  async function sweepUploads(directory: string): Promise<number> {
     let removed = 0;
     let entries: string[];
     try {
-      entries = await readdir(tempReal);
+      entries = await readdir(directory);
     } catch {
       return 0;
     }
     for (const entry of entries) {
       if (!entry.startsWith(".upload-") || !entry.endsWith(".tmp")) continue;
-      const full = join(tempReal, entry);
+      const full = join(directory, entry);
       try {
         const st = await lstat(full);
         if (!st.isFile() || st.isSymbolicLink()) continue;
@@ -288,8 +299,9 @@ export function createDiskObjectStorage(options: DiskObjectStorageOptions): Disk
     } catch (error) {
       if (!isErrno(error, "EXDEV")) throw error;
     }
-    // Cross-volume fallback: stage beside the destination before atomic rename.
-    const stagePath = `${targetPath}.stage-${randomUUID()}.tmp`;
+    // Keep partial copies on the object volume under a reserved, sweepable prefix.
+    await ensureSafeDirectory(stageDir, true);
+    const stagePath = join(stageDir, `.upload-${randomUUID()}.tmp`);
     let reader: FileHandle | null = null;
     let writer: FileHandle | null = null;
     let published = false;
@@ -327,7 +339,7 @@ export function createDiskObjectStorage(options: DiskObjectStorageOptions): Disk
     return [".meta", ...segments.slice(0, -1), `${segments.at(-1)!}.json`];
   }
 
-  async function writeMeta(segments: string[], contentType: string): Promise<void> {
+  async function writeMeta(segments: string[], contentType: string | null): Promise<void> {
     const metaPath = await resolveSafeTarget(rootReal, metaSegments(segments), true);
     if (!metaPath) return;
     const tmpMetaPath = join(tempReal, `.upload-${randomUUID()}.meta.tmp`);
@@ -373,9 +385,7 @@ export function createDiskObjectStorage(options: DiskObjectStorageOptions): Disk
       await fh.datasync();
       await fh.close();
       closed = true;
-      if (putOptions?.contentType) {
-        await writeMeta(segments, putOptions.contentType);
-      }
+      await writeMeta(segments, putOptions?.contentType ?? null);
       await atomicPublish(tmpPath, targetPath);
       published = true;
       return { size, contentType: putOptions?.contentType ?? null };

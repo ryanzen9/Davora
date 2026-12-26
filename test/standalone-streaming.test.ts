@@ -7,6 +7,7 @@ import https from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pipeUploadStream } from "../src/dav/upload.ts";
 import { createStandaloneServer } from "../src/standalone/server.ts";
 
 const PASSWORD = "standalone-stream-password";
@@ -452,4 +453,26 @@ it("streams known- and unknown-length uploads over 64 MiB with low heap growth, 
     await server.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it("cancels the upload source and preserves the disk error when the sink fails", async () => {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1]));
+    },
+    cancel() {
+      cancelled = true;
+      throw new Error("cancel failed");
+    },
+  });
+  const error = new Error("disk full");
+  await assert.rejects(
+    pipeUploadStream(body, () => {
+      throw error;
+    }),
+    (e) => e === error,
+  );
+  assert.ok(cancelled);
+  assert.equal(body.locked, false);
 });

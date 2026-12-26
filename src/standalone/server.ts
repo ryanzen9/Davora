@@ -2,7 +2,6 @@ import { existsSync, realpathSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
-import { dirname } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
@@ -252,14 +251,14 @@ export async function createStandaloneServer(
   const tlsEnabled = Boolean(options.tls);
 
   const staticReal = staticDir && existsSync(staticDir) ? realpathSync(staticDir) : null;
-  if (staticReal) {
-    const privatePaths = [dbPath === ":memory:" ? "" : dirname(dbPath), filesDir, tempDir].filter(
-      Boolean,
-    );
-    assertDisjointPaths(staticReal, privatePaths);
+  if (staticDir) {
+    const dbFiles =
+      dbPath === ":memory:"
+        ? []
+        : ["", "-wal", "-shm", "-journal"].map((suffix) => dbPath + suffix);
+    assertDisjointPaths(staticDir, [...dbFiles, filesDir, tempDir]);
   }
 
-  const sqliteDb = openSqliteDatabase(dbPath);
   const diskFiles = createDiskObjectStorage({
     filesDir,
     tempDir,
@@ -267,6 +266,7 @@ export async function createStandaloneServer(
     renameHook: options.renameHook,
   });
 
+  const sqliteDb = openSqliteDatabase(dbPath);
   try {
     applySqliteMigrations(sqliteDb, {
       migrationsDir: options.migrationsDir,
@@ -313,9 +313,10 @@ export async function createStandaloneServer(
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     let response: Response;
+    let request: Request | undefined;
     try {
       const rawPathname = (req.url || "/").split("?", 1)[0]!.split("#", 1)[0]!;
-      const request = buildWebRequest(req, tlsEnabled);
+      request = buildWebRequest(req, tlsEnabled);
       const pathname = new URL(request.url).pathname;
       if (staticReal && !isWorkerFirstPath(pathname)) {
         const staticResponse = await serveStaticOrSpa(staticReal, request.method, rawPathname);
@@ -331,7 +332,18 @@ export async function createStandaloneServer(
         headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
       });
     }
-    await writeResponse(req, res, response);
+    // Detach the bridge before draining an unread upload, or it can pause the socket again.
+    if (request?.body && !request.body.locked && !req.readableEnded) {
+      await request.body.cancel().catch(() => {});
+    }
+    try {
+      await writeResponse(req, res, response);
+    } finally {
+      // Covers disconnects, HEAD, and failures before pipeline owns the stream.
+      if (response.body && !response.body.locked && !response.bodyUsed) {
+        await response.body.cancel().catch(() => {});
+      }
+    }
   };
 
   const listener = (req: IncomingMessage, res: ServerResponse) => {
@@ -349,17 +361,28 @@ export async function createStandaloneServer(
     activeRequests.add(task);
   };
 
-  const server = options.tls
-    ? https.createServer({ cert: options.tls.cert, key: options.tls.key }, listener)
-    : http.createServer(listener);
+  let server: http.Server | https.Server;
+  try {
+    server = options.tls
+      ? https.createServer({ cert: options.tls.cert, key: options.tls.key }, listener)
+      : http.createServer(listener);
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(requestedPort, host, () => {
-      server.off("error", reject);
-      resolve();
+    // Bound idle connections without imposing a deadline on active uploads.
+    server.requestTimeout = 0;
+    server.setTimeout(300_000);
+
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(requestedPort, host, () => {
+        server.off("error", reject);
+        resolve();
+      });
     });
-  });
+  } catch (error) {
+    // Maintenance is only scheduled after listen succeeds.
+    sqliteDb.close();
+    throw error;
+  }
 
   const addr = server.address() as AddressInfo;
   const boundPort = addr.port;

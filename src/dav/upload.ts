@@ -235,15 +235,16 @@ export async function pipeUploadStream(
       if (!value.byteLength) continue;
       total += value.byteLength;
       if (expectedLength !== null && total > expectedLength) {
-        await cancelReader(reader);
         throw new ObjectStreamLengthError();
       }
       if (maxBytes !== null && total > maxBytes) {
-        await cancelReader(reader);
         throw new ObjectQuotaExceededError();
       }
       await writeChunk(value);
     }
+  } catch (error) {
+    await cancelReader(reader);
+    throw error;
   } finally {
     reader.releaseLock();
   }

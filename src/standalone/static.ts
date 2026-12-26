@@ -119,7 +119,6 @@ async function respondFile(
       return new Response(null, { status: 200, headers });
     }
     const handle = fh;
-    fh = null;
     let position = 0;
     let closed = false;
     const close = async () => {
@@ -158,7 +157,9 @@ async function respondFile(
         await close();
       },
     });
-    return new Response(stream, { status: 200, headers });
+    const response = new Response(stream, { status: 200, headers });
+    fh = null;
+    return response;
   } catch (error) {
     await fh?.close().catch(() => {});
     if (isErrno(error, "ENOENT") || isErrno(error, "ELOOP") || isErrno(error, "EISDIR")) {
