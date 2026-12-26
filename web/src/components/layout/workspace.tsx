@@ -46,6 +46,7 @@ import { api, expectData, errorMessage } from "@/lib/api/client";
 import { useQuery } from "@tanstack/react-query";
 import { formatBytes } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AppLinks } from "@/components/layout/app-links";
 const AccountDialog = lazy(() =>
   import("@/features/account/account").then((m) => ({ default: m.AccountDialog })),
 );
@@ -150,6 +151,7 @@ function WorkspaceContent() {
                 ))}
             </SidebarMenu>
           </SidebarGroup>
+          <AppLinks onNavigate={() => setOpenMobile(false)} />
         </SidebarContent>
         <SidebarFooter className="gap-4 p-3 group-data-[collapsible=icon]:px-2">
           <section
