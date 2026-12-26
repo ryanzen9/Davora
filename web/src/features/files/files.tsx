@@ -140,7 +140,7 @@ const typeName = (r: Resource) =>
 type Action = {
   label: string;
   icon: LucideIcon;
-  run: () => void;
+  run: (trigger?: HTMLElement | null) => void;
   disabled?: boolean;
   destructive?: boolean;
 };
@@ -153,10 +153,12 @@ function ActionMenus({
   label: string;
   triggerId?: string;
 }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={triggerRef}
           variant="ghost"
           size="icon"
           aria-label={`Actions for ${label}`}
@@ -167,14 +169,19 @@ function ActionMenus({
           <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-44">
+      <DropdownMenuContent
+        align="end"
+        className="min-w-44"
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
         <DropdownMenuGroup>
           {actions.map((a) => (
             <DropdownMenuItem
               key={a.label}
               disabled={a.disabled}
               variant={a.destructive ? "destructive" : "default"}
-              onSelect={a.run}
+              onSelect={() => a.run(triggerRef.current)}
             >
               <a.icon />
               {a.label}
@@ -362,7 +369,11 @@ export function FilesPage() {
       { label: "Details", icon: Info, run: () => setSelectedId(r.id) },
       ...(r.kind === "file"
         ? [
-            { label: "Preview", icon: Eye, run: () => openPreview(r) },
+            {
+              label: "Preview",
+              icon: Eye,
+              run: (trigger?: HTMLElement | null) => openPreview(r, trigger ?? null),
+            },
             { label: "Download", icon: Download, run: () => downloadFile(r) },
             {
               label: "Replace file…",
@@ -853,14 +864,17 @@ export function FilesPage() {
                           ))}
                         </TableRow>
                       </ContextMenuTrigger>
-                      <ContextMenuContent>
+                      <ContextMenuContent
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                      >
                         <ContextMenuGroup>
                           {actions(row.original).map((a) => (
                             <ContextMenuItem
                               key={a.label}
                               disabled={a.disabled}
                               variant={a.destructive ? "destructive" : "default"}
-                              onSelect={a.run}
+                              onSelect={() => a.run(null)}
                             >
                               <a.icon />
                               {a.label}
@@ -1235,7 +1249,12 @@ function ResourceDetails({
               ),
             )
             .map((a) => (
-              <Button key={a.label} variant="outline" disabled={a.disabled} onClick={a.run}>
+              <Button
+                key={a.label}
+                variant="outline"
+                disabled={a.disabled}
+                onClick={() => a.run(null)}
+              >
                 <a.icon data-icon="inline-start" />
                 {a.label}
               </Button>

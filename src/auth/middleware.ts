@@ -1,7 +1,6 @@
 import type { Context, Next } from "hono";
 import type { AccessGuard } from "./resource-access.ts";
 import type { WebPrincipal } from "./session.ts";
-import type { PreviewInfo } from "../api/preview.ts";
 import {
   authenticateAdministrator,
   authenticateBasic,
@@ -19,7 +18,8 @@ export type AppEnv = {
     administrator: Administrator;
     webPrincipal: WebPrincipal;
     operationGuard?: AccessGuard;
-    preview?: PreviewInfo;
+    previewRequested?: boolean;
+    previewEtag?: string;
   };
 };
 type AppContext = Context<AppEnv>;

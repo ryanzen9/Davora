@@ -25,6 +25,7 @@ export default function MediaViewer({
   const [rate, setRate] = useState(1);
   const [pipSupported, setPipSupported] = useState(false);
   const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  const probeRef = useRef<AbortController | null>(null);
   const onRestrictionRef = useRef(onRestriction);
   onRestrictionRef.current = onRestriction;
 
@@ -50,6 +51,8 @@ export default function MediaViewer({
     return () => {
       cancelled = true;
       controller.abort();
+      probeRef.current?.abort();
+      probeRef.current = null;
     };
   }, [mediaKind, resource.etag, resource.id, resource.size, retry]);
 
@@ -63,16 +66,23 @@ export default function MediaViewer({
     }
   }, [mediaKind, status]);
 
+  // Capture the mounted media element while rendering so cleanup can still stop
+  // it even if React clears the ref before this effect teardown runs.
   useEffect(() => {
+    if (status !== "ready") return;
+    const media = mediaRef.current;
+    if (!media) return;
     return () => {
-      const media = mediaRef.current;
-      if (!media) return;
       media.pause();
       if (typeof document !== "undefined" && document.pictureInPictureElement === media) {
         void document.exitPictureInPicture?.().catch(() => undefined);
       }
+      media.removeAttribute("src");
+      media.load();
     };
-  }, []);
+  }, [mediaKind, resource.etag, resource.id, status]);
+
+  useEffect(() => () => probeRef.current?.abort(), []);
 
   if (status === "loading") return <PreviewLoading label={`Preparing ${mediaKind}…`} />;
   if (status === "error" && failure)
@@ -88,7 +98,12 @@ export default function MediaViewer({
 
   const unavailable = () => {
     // A media element only reports a generic error. Probe once to distinguish a
-    // revoked session/grant or changed version from an unsupported codec.
+    // revoked session/grant, changed version or service outage from an
+    // unsupported codec. Preserve retryable probe failures and cancel late
+    // results when this file is switched away or closed.
+    probeRef.current?.abort();
+    const controller = new AbortController();
+    probeRef.current = controller;
     const corrupt = () => {
       setFailure({
         ...failureDetails("corrupt"),
@@ -96,26 +111,17 @@ export default function MediaViewer({
       });
       onRestrictionRef.current(false);
     };
-    void probePreviewResource(resource, mediaKind).then(
+    void probePreviewResource(resource, mediaKind, controller.signal).then(
       () => {
+        if (controller.signal.aborted) return;
         corrupt();
         setStatus("error");
       },
       (error: unknown) => {
+        if (controller.signal.aborted) return;
         const next = failureFromUnknown(error);
-        if (
-          next.kind === "expired" ||
-          next.kind === "forbidden" ||
-          next.kind === "notfound" ||
-          next.kind === "updated" ||
-          next.kind === "limit" ||
-          next.kind === "unsupported"
-        ) {
-          setFailure(next);
-          onRestrictionRef.current(next.restricted);
-        } else {
-          corrupt();
-        }
+        setFailure(next);
+        onRestrictionRef.current(next.restricted);
         setStatus("error");
       },
     );
@@ -202,7 +208,7 @@ export default function MediaViewer({
               controls
               preload="metadata"
               playsInline
-              src={previewContentUrl(resource.id)}
+              src={previewContentUrl(resource.id, resource.etag)}
               className="max-h-full max-w-full rounded-lg bg-black"
               aria-label={resource.name}
               onLoadedMetadata={(event) => {
@@ -230,7 +236,7 @@ export default function MediaViewer({
               ref={mediaRef}
               controls
               preload="metadata"
-              src={previewContentUrl(resource.id)}
+              src={previewContentUrl(resource.id, resource.etag)}
               className="w-full"
               aria-label={resource.name}
               onLoadedMetadata={(event) => {

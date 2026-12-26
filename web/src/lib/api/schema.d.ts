@@ -1982,6 +1982,8 @@ export interface operations {
             query?: {
                 /** @description When "1", serve signature-verified safe media with an accurate MIME type and inline disposition for read-only preview. Conflicting or active types return 415 and files over preview limits return 413. Default downloads and WebDAV remain attachments. */
                 preview?: "1";
+                /** @description Optional quoted resource ETag to pin a preview response (used by native media and PDF range requests). Mismatched versions return 412 before type or size checks. */
+                etag?: string;
             };
             header?: {
                 Range?: string;

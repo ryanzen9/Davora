@@ -387,6 +387,41 @@ it("preview endpoint verifies media, keeps downloads as attachments and enforces
     );
     assert.deepEqual(new Uint8Array(await refreshed.arrayBuffer()), replacement.slice(4, 9));
 
+    // Native media-style pinned requests bind ranges to one version without headers.
+    const pinnedPath = (id: string, etag: string) =>
+      previewPath(id) + "&etag=" + encodeURIComponent(etag);
+    const pinnedRange = await expect(
+      await req(pinnedPath(photo.id, fresh.etag), "GET", undefined, a, {
+        Range: "bytes=0-3",
+      }),
+      206,
+    );
+    assert.equal(pinnedRange.headers.get("Content-Disposition"), "inline");
+    assert.deepEqual(new Uint8Array(await pinnedRange.arrayBuffer()), replacement.slice(0, 4));
+    await expect(
+      await req(pinnedPath(photo.id, photo.etag), "GET", undefined, a, { Range: "bytes=0-3" }),
+      412,
+    );
+    await expect(await req(previewPath(photo.id) + "&etag=", "GET", undefined, a), 400);
+
+    // A stale ETag must return 412 before preview type validation when the
+    // replacement changed a previously valid image into text.
+    await upload("changed.png", "image/png", bytes);
+    const changed = (await list()).find((item) => item.name === "changed.png")!;
+    await expect(
+      await req("/resources/" + changed.id + "/content", "PUT", "now plain text", a, {
+        "If-Match": changed.etag,
+        "Content-Type": "text/plain",
+      }),
+      204,
+    );
+    await expect(
+      await req(previewPath(changed.id), "GET", undefined, a, { "If-Match": changed.etag }),
+      412,
+    );
+    await expect(await req(pinnedPath(changed.id, changed.etag), "GET", undefined, a), 412);
+    await expect(await req(previewPath(changed.id), "GET", undefined, a), 415);
+
     // WebDAV keeps attachment semantics even if a preview query string is appended.
     const credential = await json<{ credential: { secret: string } }>(
       await req(
@@ -406,6 +441,117 @@ it("preview endpoint verifies media, keeps downloads as attachments and enforces
       assert.equal(dav.headers.get("Content-Disposition"), "attachment");
       assert.equal(dav.headers.get("Content-Type"), "image/png");
     }
+  } finally {
+    await dispose();
+  }
+});
+
+it("preview validation and response body stay on one immutable file version during a concurrent replacement", async () => {
+  const { env, dispose } = await createTestEnv();
+  try {
+    await applyMigrations(env.DB);
+    const setup = await app.request(
+      origin + "/api/v1/setup",
+      {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "admin", password }),
+      },
+      env,
+    );
+    assert.equal(setup.status, 201, await setup.clone().text());
+    const session = cookie(setup);
+    const roots = await app.request(
+      origin + "/api/v1/resources",
+      { headers: { Origin: origin, Cookie: session } },
+      env,
+    );
+    const root = ((await roots.json()) as { items: { id: string }[] }).items[0]!;
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 5, 6, 7, 8]);
+    const upload = await app.request(
+      origin + "/api/v1/resources/upload?parentId=" + root.id + "&name=race.png",
+      {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          Cookie: session,
+          "Content-Type": "image/png",
+        },
+        body: png,
+      },
+      env,
+    );
+    assert.equal(upload.status, 201, await upload.clone().text());
+    const list = await app.request(
+      origin + "/api/v1/resources?parentId=" + root.id,
+      { headers: { Origin: origin, Cookie: session } },
+      env,
+    );
+    const file = ((await list.json()) as { items: { id: string; etag: string }[] }).items[0]!;
+
+    // Replace the file after DAV has loaded the resource snapshot but before
+    // the preview head is read. The snapshot's immutable object key must still
+    // supply both the validated header and the response body.
+    let replaced = false;
+    const files = new Proxy(env.FILES, {
+      get(target, property, receiver) {
+        if (property === "get") {
+          return async (key: string, options?: R2GetOptions) => {
+            if (
+              !replaced &&
+              options &&
+              "range" in options &&
+              options.range &&
+              !(options.range instanceof Headers) &&
+              "offset" in options.range &&
+              "length" in options.range &&
+              options.range.offset === 0 &&
+              options.range.length === 512
+            ) {
+              replaced = true;
+              const put = await app.request(
+                origin + "/api/v1/resources/" + file.id + "/content",
+                {
+                  method: "PUT",
+                  headers: {
+                    Origin: origin,
+                    Cookie: session,
+                    "Content-Type": "text/plain",
+                    "If-Match": file.etag,
+                  },
+                  body: "replacement text",
+                },
+                env,
+              );
+              assert.equal(put.status, 204, await put.clone().text());
+            }
+            return target.get(key, options);
+          };
+        }
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const racingEnv = { ...env, FILES: files as R2Bucket };
+    const response = await app.request(
+      origin + "/api/v1/resources/" + file.id + "/content?preview=1",
+      { headers: { Origin: origin, Cookie: session } },
+      racingEnv,
+    );
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.equal(response.headers.get("Content-Type"), "image/png");
+    assert.equal(response.headers.get("Content-Disposition"), "inline");
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), png);
+    assert.equal(replaced, true);
+
+    // The next request resolves the replacement and safely rejects it.
+    const next = await app.request(
+      origin + "/api/v1/resources/" + file.id + "/content?preview=1",
+      { headers: { Origin: origin, Cookie: session } },
+      env,
+    );
+    assert.equal(next.status, 415);
+    assert.equal(((await next.json()) as { code?: string }).code, "preview_unsupported");
   } finally {
     await dispose();
   }

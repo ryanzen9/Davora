@@ -14,7 +14,6 @@ import {
 import { normalizePath } from "../auth/paths.ts";
 import { handleDav } from "../dav/handler.ts";
 import type { Resource } from "../dav/store.ts";
-import { detectPreview, previewLimit, readPreviewHead } from "./preview.ts";
 
 type Ctx = Context<AppEnv>;
 type Resolved = { resource: Resource; access: DirectoryAccess };
@@ -231,8 +230,9 @@ async function operation(
     });
     ctx.set("resourcePath", path);
     ctx.set("operationGuard", guard);
-    const preview = c.get("preview");
-    if (preview) ctx.set("preview", preview);
+    if (c.get("previewRequested")) ctx.set("previewRequested", true);
+    const previewEtag = c.get("previewEtag");
+    if (previewEtag !== undefined) ctx.set("previewEtag", previewEtag);
     return handleDav(ctx);
   });
   const init: RequestInit & { duplex?: "half" } = { method, headers };
@@ -481,29 +481,11 @@ resources.get("/resources/:id/content", async (c) => {
   const target = await resolve(c, c.req.param("id"));
   if (!target) return notFound(c);
   if (c.req.query("preview") === "1") {
-    if (target.resource.kind !== "file") return c.json({ error: "File required" }, 400);
-    const head = await readPreviewHead(
-      c.env.FILES,
-      target.resource.object_key!,
-      target.resource.size,
-    );
-    if (!head) return c.json({ error: "Stored object unavailable" }, 503);
-    const preview = detectPreview(
-      {
-        name: target.resource.path.split("/").at(-1) ?? "",
-        contentType: target.resource.content_type,
-      },
-      head,
-    );
-    if (!preview)
-      return c.json(
-        { error: "Preview is not available for this file type", code: "preview_unsupported" },
-        415,
-      );
-    const limit = previewLimit(preview.kind);
-    if (limit !== null && target.resource.size > limit)
-      return c.json({ error: "File exceeds the preview limit", code: "preview_limit" }, 413);
-    c.set("preview", preview);
+    const pinnedEtag = c.req.query("etag");
+    if (pinnedEtag !== undefined && (!pinnedEtag || pinnedEtag.length > 256))
+      return c.json({ error: "Invalid preview version" }, 400);
+    c.set("previewRequested", true);
+    if (pinnedEtag !== undefined) c.set("previewEtag", pinnedEtag);
   }
   return operation(c, "GET", target.resource.path, target, accessGuard(c, target));
 });

@@ -63,13 +63,12 @@ function PdfPage({
   registerRef: (index: number, element: HTMLDivElement | null) => void;
   onError: (error: unknown) => void;
 }) {
-  const [size, setSize] = useState<Size | null>(null);
+  const [naturalSize, setNaturalSize] = useState<Size | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef(onError);
   errorRef.current = onError;
 
   useEffect(() => {
-    setSize(null);
     if (!active) return;
     const host = hostRef.current;
     if (!host) return;
@@ -85,7 +84,7 @@ function PdfPage({
           return;
         }
         const unit = page.getViewport({ scale: 1 });
-        setSize({ width: unit.width * scale, height: unit.height * scale });
+        setNaturalSize({ width: unit.width, height: unit.height });
         const dpr = Math.min(2, typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
         const viewport = page.getViewport({ scale: scale * dpr });
         const canvas = document.createElement("canvas");
@@ -122,8 +121,9 @@ function PdfPage({
     };
   }, [active, pageNumber, pdf, scale]);
 
-  const width = size?.width ?? baseSize.width * scale;
-  const height = size?.height ?? baseSize.height * scale;
+  const pageSize = naturalSize ?? baseSize;
+  const width = pageSize.width * scale;
+  const height = pageSize.height * scale;
   const setWrapper = useCallback(
     (element: HTMLDivElement | null) => registerRef(pageNumber - 1, element),
     [pageNumber, registerRef],
@@ -168,6 +168,7 @@ export default function PdfViewer({
   const [customScale, setCustomScale] = useState(1);
   const [containerSize, setContainerSize] = useState<Size>({ width: 0, height: 0 });
   const [visibleRange, setVisibleRange] = useState({ first: 0, last: 0 });
+  const [horizontalScrollable, setHorizontalScrollable] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
   const restrictionRef = useRef(onRestriction);
@@ -187,6 +188,7 @@ export default function PdfViewer({
     setZoomMode("fit-width");
     setContainerSize({ width: 0, height: 0 });
     setVisibleRange({ first: 0, last: 0 });
+    setHorizontalScrollable(false);
     pageRefs.current = [];
     restrictionRef.current(false);
     if (resource.size === 0) {
@@ -202,7 +204,7 @@ export default function PdfViewer({
     void (async () => {
       try {
         const task = getDocument({
-          url: previewContentUrl(resource.id),
+          url: previewContentUrl(resource.id, resource.etag),
           httpHeaders: resource.etag ? { "If-Match": resource.etag } : undefined,
           withCredentials: true,
           rangeChunkSize: 64 * 1024,
@@ -257,6 +259,7 @@ export default function PdfViewer({
   const syncViewport = useCallback(() => {
     const element = scrollRef.current;
     if (!element) return;
+    setHorizontalScrollable(element.scrollWidth > element.clientWidth + 1);
     const rect = element.getBoundingClientRect();
     const center = rect.top + element.clientHeight / 2;
     let nearest = 0;
@@ -470,6 +473,7 @@ export default function PdfViewer({
       <div
         ref={scrollRef}
         className="h-full w-full overflow-auto bg-[#26272b] p-4"
+        data-preview-no-swipe={horizontalScrollable ? "true" : undefined}
         onScroll={() => {
           // Defer layout reads to the next frame while preserving smooth scrolling.
           requestAnimationFrame(syncViewport);

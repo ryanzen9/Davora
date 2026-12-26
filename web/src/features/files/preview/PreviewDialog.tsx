@@ -1,31 +1,65 @@
 import {
+  Component,
   Suspense,
   lazy,
   useCallback,
   useEffect,
   useRef,
   useState,
+  type ComponentType,
+  type LazyExoticComponent,
   type ReactNode,
   type TouchEvent as ReactTouchEvent,
 } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, Info, X } from "lucide-react";
-import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import type { Resource } from "@/lib/api/types";
-import { errorMessage } from "@/lib/api/client";
 import { formatBytes, formatDate } from "@/lib/format";
 import { downloadFile, getFile } from "../files-api";
 import { previewKind } from "./detect";
-import { PreviewLoading, UnsupportedViewer } from "./common";
+import { PreviewFailureView, PreviewLoading, UnsupportedViewer } from "./common";
+import { failureDetails, failureFromUnknown } from "./errors";
 import ImageViewer from "./ImageViewer";
 import MediaViewer from "./MediaViewer";
 import TextViewer from "./TextViewer";
 import { escapeAction, movePreviewIndex, shouldIgnorePreviewShortcut } from "./shortcuts";
-import type { PreviewViewerProps } from "./types";
+import type { PreviewFailureInfo, PreviewViewerProps } from "./types";
 
-const PdfViewer = lazy(() => import("./PdfViewer"));
-const MarkdownViewer = lazy(() => import("./MarkdownViewer"));
+const loadPdfViewer = () => import("./PdfViewer");
+const loadMarkdownViewer = () => import("./MarkdownViewer");
+type LazyViewerComponent = LazyExoticComponent<ComponentType<PreviewViewerProps>>;
+
+class ViewerErrorBoundary extends Component<
+  {
+    children: ReactNode;
+    failure: PreviewFailureInfo;
+    resource: Resource;
+    onRetry: () => void;
+    onClose: () => void;
+  },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch() {
+    /* Replaced by a local failure view so the file list and modal stay usable. */
+  }
+  render() {
+    if (this.state.failed)
+      return (
+        <PreviewFailureView
+          failure={this.props.failure}
+          resource={this.props.resource}
+          onRetry={this.props.onRetry}
+          onClose={this.props.onClose}
+        />
+      );
+    return this.props.children;
+  }
+}
 
 export type PreviewDialogProps = {
   initialId: string;
@@ -48,7 +82,23 @@ export function PreviewDialog({ initialId, files, onClose }: PreviewDialogProps)
   });
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [restricted, setRestricted] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [reloadFailure, setReloadFailure] = useState<{
+    key: string;
+    failure: PreviewFailureInfo;
+  } | null>(null);
   const [toolbar, setToolbar] = useState<HTMLElement | null>(null);
+  const lazyCacheRef = useRef(new Map<string, LazyViewerComponent>());
+  const getLazyViewer = (kind: "pdf" | "markdown", key: string): LazyViewerComponent => {
+    const cacheKey = `${kind}:${key}:${attempt}`;
+    const cached = lazyCacheRef.current.get(cacheKey);
+    if (cached) return cached;
+    const created: LazyViewerComponent =
+      kind === "pdf" ? lazy(loadPdfViewer) : lazy(loadMarkdownViewer);
+    if (lazyCacheRef.current.size > 24) lazyCacheRef.current.clear();
+    lazyCacheRef.current.set(cacheKey, created);
+    return created;
+  };
   const swipe = useRef<{
     x: number;
     y: number;
@@ -57,9 +107,14 @@ export function PreviewDialog({ initialId, files, onClose }: PreviewDialogProps)
     blocked: boolean;
   } | null>(null);
   const resource = items[index];
+  const viewerKey = resource ? `${resource.id}:${resource.etag}` : "";
+  const activeKeyRef = useRef(viewerKey);
+  activeKeyRef.current = viewerKey;
 
   useEffect(() => {
     setRestricted(false);
+    setReloadFailure(null);
+    setAttempt(0);
   }, [resource?.id, resource?.etag]);
 
   const closePreview = useCallback(() => {
@@ -104,11 +159,17 @@ export function PreviewDialog({ initialId, files, onClose }: PreviewDialogProps)
 
   const reloadCurrent = useCallback(async () => {
     if (!resource) return;
+    const startedKey = `${resource.id}:${resource.etag}`;
     try {
       const updated = await getFile(resource.id);
+      if (activeKeyRef.current !== startedKey) return;
+      setReloadFailure(null);
       setItems((current) => current.map((item) => (item.id === updated.id ? updated : item)));
     } catch (error) {
-      toast.error(errorMessage(error));
+      // Bind the failure to the file that started the reload so a late result
+      // cannot alter the next file's body or download controls.
+      if (activeKeyRef.current !== startedKey) return;
+      setReloadFailure({ key: startedKey, failure: failureFromUnknown(error) });
     }
   }, [resource]);
 
@@ -137,6 +198,8 @@ export function PreviewDialog({ initialId, files, onClose }: PreviewDialogProps)
     );
 
   const kind = previewKind(resource);
+  const activeReloadFailure =
+    reloadFailure && reloadFailure.key === viewerKey ? reloadFailure.failure : null;
   const viewerProps: PreviewViewerProps = {
     resource,
     toolbar,
@@ -144,18 +207,39 @@ export function PreviewDialog({ initialId, files, onClose }: PreviewDialogProps)
     onClose: closePreview,
     onRestriction,
   };
-  const viewerKey = `${resource.id}:${resource.etag}`;
   let viewer: ReactNode;
-  if (kind === "unsupported")
+  if (activeReloadFailure)
+    viewer = (
+      <PreviewFailureView
+        failure={activeReloadFailure}
+        resource={resource}
+        onRetry={activeReloadFailure.canRetry ? () => void reloadCurrent() : undefined}
+        onReload={activeReloadFailure.canReload ? () => void reloadCurrent() : undefined}
+        onClose={closePreview}
+      />
+    );
+  else if (kind === "unsupported")
     viewer = <UnsupportedViewer resource={resource} onClose={closePreview} />;
   else if (kind === "image") viewer = <ImageViewer key={viewerKey} {...viewerProps} />;
-  else if (kind === "pdf") viewer = <PdfViewer key={viewerKey} {...viewerProps} />;
-  else if (kind === "video")
+  else if (kind === "pdf") {
+    const LazyPdf = getLazyViewer("pdf", viewerKey);
+    viewer = <LazyPdf key={viewerKey} {...viewerProps} />;
+  } else if (kind === "video")
     viewer = <MediaViewer key={viewerKey} {...viewerProps} mediaKind="video" />;
   else if (kind === "audio")
     viewer = <MediaViewer key={viewerKey} {...viewerProps} mediaKind="audio" />;
   else if (kind === "text") viewer = <TextViewer key={viewerKey} {...viewerProps} />;
-  else viewer = <MarkdownViewer key={viewerKey} {...viewerProps} />;
+  else {
+    const LazyMarkdown = getLazyViewer("markdown", viewerKey);
+    viewer = <LazyMarkdown key={viewerKey} {...viewerProps} />;
+  }
+
+  const moduleFailure: PreviewFailureInfo = {
+    ...failureDetails("network"),
+    title: "Unable to load preview",
+    message: "The preview module could not be loaded. Check your connection and try again.",
+    canDownload: true,
+  };
 
   const go = (delta: -1 | 1) => {
     setIndex((current) => movePreviewIndex(current, delta, items.length));
@@ -206,6 +290,7 @@ export function PreviewDialog({ initialId, files, onClose }: PreviewDialogProps)
       go(dx < 0 ? 1 : -1);
     }
   };
+  const hideDownload = restricted || Boolean(activeReloadFailure?.restricted);
 
   return (
     <Dialog open onOpenChange={(open) => !open && closePreview()}>
@@ -250,7 +335,7 @@ export function PreviewDialog({ initialId, files, onClose }: PreviewDialogProps)
           >
             <Info />
           </Button>
-          {!restricted && (
+          {!hideDownload && (
             <Button
               variant="ghost"
               size="sm"
@@ -286,7 +371,17 @@ export function PreviewDialog({ initialId, files, onClose }: PreviewDialogProps)
           }}
         >
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <Suspense fallback={<PreviewLoading label="Loading preview…" />}>{viewer}</Suspense>
+            <ViewerErrorBoundary
+              key={`${viewerKey}:${attempt}`}
+              failure={moduleFailure}
+              resource={resource}
+              onRetry={() => setAttempt((value) => value + 1)}
+              onClose={closePreview}
+            >
+              <Suspense key={viewerKey} fallback={<PreviewLoading label="Loading preview…" />}>
+                {viewer}
+              </Suspense>
+            </ViewerErrorBoundary>
           </div>
           {detailsOpen && (
             <aside

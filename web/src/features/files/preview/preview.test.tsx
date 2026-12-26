@@ -141,6 +141,9 @@ describe("preview URL, fetch guards and response mapping", () => {
     expect(previewContentUrl(file.id)).toBe(
       "/api/v1/resources/file%2Fopaque%23id/content?preview=1",
     );
+    expect(previewContentUrl(file.id, '"version-1"')).toBe(
+      "/api/v1/resources/file%2Fopaque%23id/content?preview=1&etag=%22version-1%22",
+    );
   });
   test("preview requests send session credentials, no-store, Range and If-Match", async () => {
     const seen: { url: string; init?: RequestInit }[] = [];
