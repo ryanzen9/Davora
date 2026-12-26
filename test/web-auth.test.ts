@@ -186,22 +186,21 @@ it("initializes once concurrently; authenticates, changes password, revokes and 
       ).status,
       401,
     );
-    // Keep the minute-bucket check deterministic even at a wall-clock minute boundary.
-    const fixed = Date.now(),
-      clock = t.mock.method(Date, "now", () => fixed);
+    // Start in a fresh minute, even when earlier logins straddle a real clock boundary.
+    let now = (Math.floor(Date.now() / 60_000) + 1) * 60_000;
+    const clock = t.mock.method(Date, "now", () => now);
+    const attempt = (password: string) =>
+      request("/auth/login", "POST", { username: user.username, password });
     try {
-      await env.DB.prepare("UPDATE auth_attempts SET attempts=21 WHERE window=?")
-        .bind(Math.floor(fixed / 60000))
-        .run();
-      assert.equal(
-        (
-          await request("/auth/login", "POST", {
-            username: user.username,
-            password: secondPassword,
-          })
-        ).status,
-        429,
-      );
+      for (let i = 0; i < 6; i++) {
+        assert.equal((await attempt("incorrect-password")).status, 401);
+      }
+      now += 59_999;
+      const limited = await attempt(secondPassword);
+      assert.equal(limited.status, 429);
+      assert.equal(limited.headers.get("Retry-After"), "60");
+      now += 1;
+      assert.equal((await attempt(secondPassword)).status, 200);
     } finally {
       clock.mock.restore();
     }
