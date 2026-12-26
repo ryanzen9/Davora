@@ -144,12 +144,12 @@ function AdminUsers() {
       </div>
       <div
         className={
-          selected
-            ? "grid gap-4 min-w-0 items-start xl:grid-cols-[minmax(0,1fr)_22rem]"
+          wide && selected
+            ? "grid gap-4 min-w-0 items-start grid-cols-[minmax(0,1fr)_clamp(18rem,34cqi,22rem)]"
             : "grid gap-4 min-w-0"
         }
       >
-        <Card className="workspace-panel min-w-0">
+        <Card className="workspace-panel @container/list min-w-0">
           <CardHeader>
             <CardTitle>All users</CardTitle>
             <CardDescription>
@@ -175,11 +175,11 @@ function AdminUsers() {
                 <TableHeader>
                   <TableRow>
                     <TableHead className="pl-4">Username</TableHead>
-                    <TableHead className="hidden @min-[32rem]/workspace:table-cell w-24">
-                      Role
+                    <TableHead className="hidden @min-[32rem]/list:table-cell w-24">Role</TableHead>
+                    <TableHead className="hidden @min-[17rem]/list:table-cell w-24">
+                      Status
                     </TableHead>
-                    <TableHead className="w-24">Status</TableHead>
-                    <TableHead className="hidden @min-[44rem]/workspace:table-cell w-36">
+                    <TableHead className="hidden @min-[44rem]/list:table-cell w-36">
                       Created
                     </TableHead>
                     <TableHead className="w-16">
@@ -200,28 +200,31 @@ function AdminUsers() {
                           className="flex w-full min-w-0 items-center gap-2 text-left font-medium"
                           onClick={() => setSelected(u.id)}
                         >
-                          <Avatar className="hidden @min-[22rem]/workspace:flex">
+                          <Avatar className="hidden @min-[22rem]/list:flex">
                             <AvatarFallback>{u.username.slice(0, 2).toUpperCase()}</AvatarFallback>
                           </Avatar>
                           <span className="min-w-0">
                             <span className="block truncate" title={u.username}>
                               {u.username}
                             </span>
-                            <span className="block text-xs font-normal capitalize text-muted-foreground @min-[32rem]/workspace:hidden">
+                            <span className="block text-xs font-normal capitalize text-muted-foreground @min-[32rem]/list:hidden">
                               {u.role}
+                              <span className="@min-[17rem]/list:hidden">
+                                {u.disabledAt ? " · Disabled" : " · Active"}
+                              </span>
                             </span>
                           </span>
                         </button>
                       </TableCell>
-                      <TableCell className="hidden @min-[32rem]/workspace:table-cell capitalize">
+                      <TableCell className="hidden @min-[32rem]/list:table-cell capitalize">
                         {u.role}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="hidden @min-[17rem]/list:table-cell">
                         <Badge variant={u.disabledAt ? "outline" : "secondary"}>
                           {u.disabledAt ? "Disabled" : "Active"}
                         </Badge>
                       </TableCell>
-                      <TableCell className="hidden @min-[44rem]/workspace:table-cell w-36 text-muted-foreground">
+                      <TableCell className="hidden @min-[44rem]/list:table-cell w-36 text-muted-foreground">
                         {formatDate(u.createdAt)}
                       </TableCell>
                       <TableCell>

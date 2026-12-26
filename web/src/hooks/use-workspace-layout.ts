@@ -12,5 +12,5 @@ function useMediaQuery(query: string) {
   return matches;
 }
 
-export const useInlineDetails = () => useMediaQuery("(min-width: 80rem)");
+export const useInlineDetails = () => useMediaQuery("(min-width: 48rem)");
 export const useExpandedSidebar = () => useMediaQuery("(min-width: 64rem)");
