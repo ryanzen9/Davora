@@ -78,24 +78,19 @@ export function uploadItemPercent(item: UploadItem): number {
 
 export function uploadOverallPercent(items: UploadItem[]): number {
   if (!items.length) return 0;
-  const totalBytes = items.reduce((sum, item) => sum + item.total, 0);
-  if (totalBytes > 0) {
-    const loadedBytes = items.reduce(
-      (sum, item) =>
-        sum +
-        (item.phase === "complete"
-          ? item.total
-          : item.phase === "skipped"
-            ? 0
-            : Math.min(item.loaded, item.total)),
-      0,
-    );
-    return Math.min(100, Math.floor((loadedBytes / totalBytes) * 100));
+  // Weight each item by its bytes, using 1 byte for empty files so waiting empty
+  // items still count. Completed items count fully, failed items count bytes sent
+  // and skipped items count zero.
+  let totalWeight = 0;
+  let loadedWeight = 0;
+  for (const item of items) {
+    const weight = Math.max(item.total, 1);
+    totalWeight += weight;
+    if (item.phase === "complete") loadedWeight += weight;
+    else if (item.phase === "uploading" || item.phase === "error")
+      loadedWeight += Math.min(item.loaded, item.total);
   }
-  const settled = items.filter(
-    (item) => item.phase !== "waiting" && item.phase !== "uploading",
-  ).length;
-  return Math.floor((settled / items.length) * 100);
+  return Math.min(100, Math.floor((loadedWeight / totalWeight) * 100));
 }
 
 export function uploadStatusLabel(item: UploadItem): string {
@@ -188,7 +183,9 @@ export function UploadProgressContent({ items }: { items: UploadItem[] }) {
                         : item.phase === "complete"
                           ? formatBytes(item.file.size)
                           : active
-                            ? uploadStatusLabel(item)
+                            ? item.total > 0 && item.loaded >= item.total
+                              ? "Waiting for server response"
+                              : "Sending to server"
                             : formatBytes(item.file.size))}
                 </span>
                 <span className="shrink-0 tabular-nums">
@@ -229,7 +226,7 @@ export function UploadProgressDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent>
+      <DialogContent showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

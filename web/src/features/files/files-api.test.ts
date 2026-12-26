@@ -425,6 +425,7 @@ describe("live files adapter", () => {
       expect(xhr.async).toBe(true);
       expect(xhr.headers.get("content-type")).toBe(file.type);
       expect(xhr.sent).toBe(file);
+      xhr.upload.emit("progress", { lengthComputable: true, loaded: 2, total: 5 });
       xhr.upload.emit("progress", { lengthComputable: true, loaded: 3, total: 5 });
       xhr.upload.emit("progress", { lengthComputable: true, loaded: 9, total: 5 });
       xhr.status = 201;
@@ -432,7 +433,7 @@ describe("live files adapter", () => {
       xhr.emit("load");
       await pending;
       expect(progress).toEqual([
-        { loaded: 3, total: 5 },
+        { loaded: 2, total: 5 },
         { loaded: 5, total: 5 },
       ]);
 

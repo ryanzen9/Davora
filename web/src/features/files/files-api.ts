@@ -147,9 +147,14 @@ export const xhrFileRequest: FileRequest = (input, init, onProgress) => {
     xhr.open(init.method ?? "GET", input, true);
     xhr.withCredentials = init.credentials === "include";
     new Headers(init.headers).forEach((value, key) => xhr.setRequestHeader(key, value));
+    let lastProgressAt: number | null = null;
     xhr.upload.addEventListener("progress", (event) => {
       if (!onProgress) return;
       const total = event.lengthComputable && event.total > 0 ? event.total : event.loaded;
+      const now = performance.now();
+      // Throttle UI updates while bytes are in flight, but always emit the final progress.
+      if (event.loaded < total && lastProgressAt !== null && now - lastProgressAt < 100) return;
+      lastProgressAt = now;
       onProgress({ loaded: event.loaded, total });
     });
     xhr.addEventListener("load", () => {

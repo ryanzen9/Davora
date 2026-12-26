@@ -100,6 +100,7 @@ describe("upload progress state", () => {
     expect(html).toContain("first.bin");
     expect(html).toContain("second.bin");
     expect(html).toContain("Uploading… 40%");
+    expect(html).toContain("Sending to server");
     expect(html).toContain("Waiting to upload");
     expect(html).toContain("Overall upload progress");
     expect(html).toContain("0 of 2 uploaded");
@@ -120,6 +121,19 @@ describe("upload progress state", () => {
     expect(uploadStatusLabel(items[0]!)).toBe("Uploaded");
     expect(uploadItemPercent(items[0]!)).toBe(100);
     expect(uploadOverallPercent(items)).toBe(50);
+    expect(uploadOverallPercent(skipWaitingUploads(items))).toBe(50);
+    expect(
+      uploadOverallPercent(
+        applyUploadProgress(items, {
+          index: 1,
+          file: files[1]!,
+          phase: "error",
+          loaded: 0,
+          total: 0,
+          message: "failed",
+        }),
+      ),
+    ).toBe(50);
     items = applyUploadProgress(items, {
       index: 1,
       file: files[1]!,
@@ -128,5 +142,25 @@ describe("upload progress state", () => {
       total: 0,
     });
     expect(uploadStatusLabel(items[1]!)).toBe("Uploading…");
+  });
+  test("keeps overall progress below 100% while empty files are still pending", () => {
+    const files = [new File([new Uint8Array(10)], "ten.bin"), new File([], "empty.txt")];
+    let items = createUploadItems(files);
+    items = applyUploadProgress(items, {
+      index: 0,
+      file: files[0]!,
+      phase: "complete",
+      loaded: 10,
+      total: 10,
+    });
+    expect(uploadOverallPercent(items)).toBe(90);
+    items = applyUploadProgress(items, {
+      index: 1,
+      file: files[1]!,
+      phase: "complete",
+      loaded: 0,
+      total: 0,
+    });
+    expect(uploadOverallPercent(items)).toBe(100);
   });
 });

@@ -303,7 +303,7 @@ export function FilesPage() {
       if (event.code !== "Space" && event.key !== " ") return;
       if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey)
         return;
-      if (preview || edit || deleting || relocate || replacement || busy) return;
+      if (preview || edit || deleting || relocate || replacement || uploadItems || busy) return;
       if (!selectedRow || selectedRow.kind !== "file") return;
       if (shouldIgnoreListSpaceShortcut(event.target)) return;
       event.preventDefault();
@@ -314,7 +314,7 @@ export function FilesPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [busy, deleting, edit, openPreview, preview, relocate, replacement, selectedRow]);
+  }, [busy, deleting, edit, openPreview, preview, relocate, replacement, selectedRow, uploadItems]);
   const detailQuery = useQuery({
     queryKey: [...resourceQueryKey(session.id), "detail", selectedRow?.id],
     queryFn: ({ signal }) => getFile(selectedRow!.id, signal),
