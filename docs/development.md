@@ -36,6 +36,22 @@ bun run deploy --dry-run
 - 管理接口变更时更新 [OpenAPI](openapi.json)，在 web 目录运行 `bun run generate:api`，提交生成结果。不要手改 schema.d.ts。前端检查包含契约漂移检测、类型、测试和构建。
 - 使用 Conventional Commits，例如 `fix(dav): retain file identity on move`。严禁提交本地证书、令牌、账号或用户文件。远端流程见[部署指南](deployment.md)。
 
+## 三模式 HTTPS 回归
+
+安装 Docker 和 Compose 后运行 `bun run test:matrix`。命令依次运行下表中的三个环境，任一步失败即返回非零状态。每次使用新的回环端口、合成账号和临时存储，在同一份测试数据上重启服务，再检查持久化。Compose 会重新构建本地测试镜像，结束后删除本轮项目的卷。
+
+| 环境                    | 单独运行                                                     | 重启方式                           |
+| ----------------------- | ------------------------------------------------------------ | ---------------------------------- |
+| 本地 Cloudflare Workers | `bun run test:https`                                         | 重新启动 cf dev，复用临时 D1 和 R2 |
+| Standalone              | `node scripts/test-management-https.mjs --compose`           | 重建容器，复用 SQLite 与文件卷     |
+| workerd                 | `node scripts/test-management-https.mjs --compose --workerd` | 重建容器，复用本地 D1 与 R2 卷     |
+
+三种环境使用相同的 HTTPS 断言。除登录、授权、配额及审计外，还会在 WebDAV 复制前取得同步游标，移动并删除副本，重启后验证增量事件、资源 ID 和重复读取。预览使用重启前的 ETag，检查 Range、过期版本及未授权读取。CI 分别在 Davora 和 Distribution tests 中执行这些检查。
+
+此处的 Cloudflare 测试仅使用本地运行时。真实云端、Finder 挂载、定时清理、迁移回退与公网性能需要独立验收。
+
+## Standalone
+
 Standalone 模式可在构建前端后直接使用 Node.js 启动（支持分卷目录与 HTTPS 证书）：
 
 ```sh

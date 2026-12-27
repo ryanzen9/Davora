@@ -119,7 +119,7 @@ if (workerd && !compose) {
     "/CN=localhost",
   ]);
 }
-async function start() {
+async function start({ restart = false } = {}) {
   if (compose) {
     composeCommand(
       "up",
@@ -136,7 +136,7 @@ async function start() {
     assert.equal((await call("GET", "/ping")).body, "pong");
     return;
   }
-  if (!workerd) {
+  if (!workerd && !restart) {
     const migrate = spawnSync("bun", ["run", "db:local", "--persist-to", state], {
       env: config,
       stdio: ["ignore", "pipe", "pipe"],
@@ -191,7 +191,11 @@ async function start() {
   }
   assert.ok(ready, "Local HTTPS worker did not start");
 }
-async function stopWorkerd() {
+async function stopLocal() {
+  if (!workerd) {
+    await terminate(child, 5000, { group: true, signalGroup: true });
+    return;
+  }
   if (child && child.exitCode === null && child.signalCode === null) {
     await terminate(child, 12000, { group: true });
     assert.equal(child.exitCode, 0, "workerd shutdown: " + child.signalCode);
@@ -234,20 +238,18 @@ try {
     checked(await call("GET", api + "/setup/status"), 200, "setup status").body.initialized,
     false,
   );
-  if (compose) {
-    checked(
-      await call("POST", api + "/setup", {
-        data: { username: "intruder", password },
-        headers: {
-          Origin: "https://other.test",
-          "X-Forwarded-Host": "other.test",
-          "X-Forwarded-Proto": "https",
-        },
-      }),
-      403,
-      "forged proxy origin",
-    );
-  }
+  checked(
+    await call("POST", api + "/setup", {
+      data: { username: "intruder", password },
+      headers: {
+        Origin: "https://other.test",
+        "X-Forwarded-Host": "other.test",
+        "X-Forwarded-Proto": "https",
+      },
+    }),
+    403,
+    "forged proxy origin",
+  );
   const admin = cookie(
     checked(
       await call("POST", api + "/setup", { data: { username: "admin", password } }),
@@ -360,7 +362,15 @@ try {
   );
   const options = checked(await call("OPTIONS", "/dav/", { basic }), 200, "DAV capability");
   assert.equal(options.headers.dav, "1, 2");
-  if (compose) {
+  const changes = async (cursor) => {
+    const params = new URLSearchParams({ path: "/" });
+    if (cursor) params.set("cursor", cursor);
+    return checked(await call("GET", "/api/sync/changes?" + params, { basic }), 200, "sync changes")
+      .body;
+  };
+  const beforeCopy = (await changes()).nextCursor;
+  assert.ok(beforeCopy);
+  {
     checked(
       await call("PROPFIND", "/dav/Docs/", { basic, headers: { Depth: "1" } }),
       207,
@@ -462,23 +472,80 @@ try {
     201,
     "grant",
   ).body.grant;
-  if (workerd || compose) {
-    if (compose) https.globalAgent.destroy();
-    if (!compose) await stopWorkerd();
-    await start();
-    assert.equal(
-      checked(await call("GET", "/dav/Docs/test.txt", { basic }), 200, "persistent DAV file").body,
-      "original",
-    );
-    assert.equal(
-      checked(
-        await call("GET", "/dav/Docs/test.txt", { basic, headers: { Range: "bytes=1-3" } }),
-        206,
-        "persistent range",
-      ).body,
-      "rig",
-    );
-  }
+  // A 1x1 PNG, outside the granted directory. Text files use the normal download path.
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  checked(await call("PUT", "/dav/pixel.png", { basic, data: png }), 201, "preview fixture");
+  const photo = checked(
+    await call("GET", api + "/resources?parentId=" + root.id, { session: own }),
+    200,
+    "preview metadata",
+  ).body.items.find((r) => r.name === "pixel.png");
+  assert.ok(photo?.etag);
+  https.globalAgent.destroy();
+  if (!compose) await stopLocal();
+  await start({ restart: true });
+  assert.equal(
+    checked(await call("GET", "/dav/Docs/test.txt", { basic }), 200, "persistent DAV file").body,
+    "original",
+  );
+  assert.equal(
+    checked(
+      await call("GET", "/dav/Docs/test.txt", { basic, headers: { Range: "bytes=1-3" } }),
+      206,
+      "persistent range",
+    ).body,
+    "rig",
+  );
+
+  const delta = await changes(beforeCopy);
+  assert.equal(delta.hasMore, false);
+  assert.ok(delta.nextCursor);
+  const history = delta.changes.filter((e) =>
+    ["/Docs/copy.txt", "/Docs/moved.txt"].includes(e.path),
+  );
+  assert.deepEqual(
+    history.map((e) => [e.path, e.deleted]),
+    [
+      ["/Docs/copy.txt", false],
+      ["/Docs/copy.txt", true],
+      ["/Docs/moved.txt", false],
+      ["/Docs/moved.txt", true],
+    ],
+  );
+  assert.ok(history[0].resourceId);
+  assert.notEqual(history[0].resourceId, file.id);
+  assert.ok(history.every((e) => e.resourceId === history[0].resourceId));
+  assert.deepEqual(await changes(delta.nextCursor), {
+    changes: [],
+    nextCursor: delta.nextCursor,
+    hasMore: false,
+  });
+  const previewPath = api + "/resources/" + photo.id + "/content?preview=1";
+  const preview = checked(
+    await call("GET", previewPath, {
+      session: own,
+      headers: { "If-Match": photo.etag, Range: "bytes=1-3" },
+    }),
+    206,
+    "pinned preview after restart",
+  );
+  assert.equal(preview.body, "PNG");
+  assert.equal(preview.headers["content-range"], "bytes 1-3/" + png.length);
+  assert.equal(preview.headers["content-disposition"], "inline");
+  checked(
+    await call("GET", previewPath, { session: own, headers: { "If-Match": '"stale"' } }),
+    412,
+    "reject stale preview",
+  );
+  checked(
+    await call("GET", previewPath, { session: visitor }),
+    404,
+    "grant excludes private preview",
+  );
+  checked(await call("DELETE", "/dav/pixel.png", { basic }), 204, "remove preview fixture");
   assert.equal(
     checked(
       await call("GET", api + "/resources/categories", { session: visitor }),
@@ -627,7 +694,7 @@ try {
   checked(await call("POST", api + "/auth/logout", { session: own }), 204, "logout");
   checked(await call("GET", api + "/auth/me", { session: own }), 401, "revoked web session");
   if (!compose && workerd && !process.env.DAVORA_TEST_WORKERD_IMAGE) {
-    await stopWorkerd();
+    await stopLocal();
     const output = ".cloudflare/output/v1/workers/default";
     const root = join(state, output);
     const configPath = "worker.config.json";
@@ -645,19 +712,22 @@ try {
     );
   }
   console.log(
-    "PASS: eight migrations; real HTTPS setup, roles, REST/DAV CRUD, Class 2 locking, grants, public files, ETags, partial-write protection, quota, audit and revocation.",
+    "PASS: eight migrations; restart, incremental sync, pinned preview, real HTTPS setup, roles, REST/DAV CRUD, Class 2 locking, grants, public files, ETags, partial-write protection, quota, audit and revocation.",
   );
 } catch (error) {
   console.error("Local HTTPS verification failed", error.message);
-  console.error(logs);
+  if (compose) {
+    try {
+      composeCommand("logs", "--tail=100");
+    } catch (logError) {
+      console.error(logError.message);
+    }
+  } else console.error(logs);
   process.exitCode = 1;
 } finally {
   try {
     if (compose) composeCommand("down", "-v");
-    else if (workerd) await stopWorkerd();
-    else if (child && child.exitCode === null && child.signalCode === null) {
-      await terminate(child, 5000, { group: true, signalGroup: true });
-    }
+    else await stopLocal();
   } catch (error) {
     console.error("HTTPS test shutdown failed", error);
     process.exitCode = 1;

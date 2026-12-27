@@ -19,6 +19,7 @@
     "check": "bun run web:build && oxfmt --check . && bun run lint && bun run typecheck && bun run test && bun run build:worker",
     "deploy": "node scripts/deploy.mjs",
     "prepare": "husky",
+    "test:matrix": "bun run test:https && node scripts/test-management-https.mjs --compose && node scripts/test-management-https.mjs --compose --workerd",
     "test:https": "bun run web:build && node scripts/test-management-https.mjs",
     "web:build": "cd web && bun install --frozen-lockfile && bun run build",
     "build:worker": "DAVORA_BUILD_TARGET=check cf build",
