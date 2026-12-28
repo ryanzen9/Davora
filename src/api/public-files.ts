@@ -7,6 +7,7 @@ import { pageLimit, sessionCondition } from "../auth/accounts.ts";
 import { readObject } from "../auth/admin.ts";
 import { decideRange, isNotModified } from "../http/content.ts";
 import { normalizePath } from "../auth/paths.ts";
+import { sha256Hex } from "../migration/sha256.ts";
 
 type Ctx = Context<AppEnv>;
 type ShareKind = "file" | "directory";
@@ -170,7 +171,7 @@ function entryPage(c: Ctx, shareId: string, path: string): EntryPage | null {
     try {
       const value = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as {
         shareId?: unknown;
-        path?: unknown;
+        pathHash?: unknown;
         sort?: unknown;
         order?: unknown;
         name?: unknown;
@@ -178,7 +179,7 @@ function entryPage(c: Ctx, shareId: string, path: string): EntryPage | null {
       };
       if (
         value.shareId !== shareId ||
-        value.path !== path ||
+        value.pathHash !== sha256Hex(path) ||
         value.sort !== sort ||
         value.order !== order ||
         typeof value.name !== "string" ||
@@ -229,7 +230,7 @@ function nextEntryCursor(rows: EntryRow[], p: EntryPage, shareId: string, path: 
     ? Buffer.from(
         JSON.stringify({
           shareId,
-          path,
+          pathHash: sha256Hex(path),
           sort: p.sort,
           order: p.order,
           name: last.entryNameKey,

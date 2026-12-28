@@ -732,6 +732,8 @@ it("admins publish folders and the public REST API browses nested directories sa
       Buffer.from(page1.nextCursor!, "base64url").toString("utf8"),
     ) as Record<string, unknown>;
     assert.equal("id" in decodedCursor, false);
+    assert.equal("path" in decodedCursor, false);
+    assert.equal(typeof decodedCursor.pathHash, "string");
     assert.equal(decodedCursor.name, "guides");
 
     const page2 = await json<PublicEntriesPage>(
@@ -973,6 +975,151 @@ it("admins publish folders and the public REST API browses nested directories sa
           "/content?path=%2Fguides%2Fdeep%2Fmanual.md",
       ),
       404,
+    );
+  } finally {
+    await dispose();
+  }
+});
+
+it("paginates deep multibyte folder paths using fixed-length pathHash cursors", async () => {
+  const { env, dispose } = await createTestEnv();
+  try {
+    await applyMigrations(env.DB);
+    const req = (path: string, method = "GET", data?: object | string, session?: string) =>
+      app.request(
+        origin + "/api/v1" + path,
+        {
+          method,
+          headers: {
+            Origin: origin,
+            "Content-Type": typeof data === "string" ? "text/plain" : "application/json",
+            ...(session ? { Cookie: session } : {}),
+          },
+          body: typeof data === "string" ? data : data ? JSON.stringify(data) : undefined,
+        },
+        env,
+      );
+    const expect = async (r: Response, status: number) => {
+      assert.equal(r.status, status, await r.clone().text());
+      return r;
+    };
+    const json = async <T>(r: Response, status: number) =>
+      (await (await expect(r, status)).json()) as T;
+    const list = async (session: string, parentId?: string) =>
+      json<{ directory: Item | null; items: Item[] }>(
+        await req(
+          "/resources" + (parentId ? "?parentId=" + encodeURIComponent(parentId) : ""),
+          "GET",
+          undefined,
+          session,
+        ),
+        200,
+      );
+    const admin = cookie(
+      await expect(await req("/setup", "POST", { username: "admin", password }), 201),
+    );
+    const adminRoot = (await list(admin)).items[0];
+    await expect(
+      await req("/resources", "POST", { parentId: adminRoot.id, name: "docs" }, admin),
+      201,
+    );
+    const docs = (await list(admin, adminRoot.id)).items.find((i) => i.name === "docs")!;
+    const published = await json<{ publicFile: AdminPublicFile }>(
+      await req("/admin/public-files", "POST", { resourceId: docs.id }, admin),
+      201,
+    );
+    const shareId = published.publicFile.id;
+
+    let parentId = docs.id;
+    const segments: string[] = [];
+    for (let i = 0; i < 14; i++) {
+      const segment = `${String(i).padStart(2, "0")}${"汉".repeat(78)}`;
+      assert.equal(new TextEncoder().encode(segment).byteLength, 236);
+      await expect(await req("/resources", "POST", { parentId, name: segment }, admin), 201);
+      const created = (await list(admin, parentId)).items.find((item) => item.name === segment)!;
+      parentId = created.id;
+      segments.push(segment);
+    }
+    const deepPath = "/" + segments.join("/");
+    const parentPath = "/" + segments.slice(0, -1).join("/");
+    assert.ok(deepPath.length > 1100);
+    assert.ok(new TextEncoder().encode(deepPath).byteLength > 3300);
+
+    for (const fileName of ["第一份.txt", "第二份.txt"]) {
+      await expect(
+        await req(
+          "/resources/upload?parentId=" +
+            encodeURIComponent(parentId) +
+            "&name=" +
+            encodeURIComponent(fileName),
+          "POST",
+          fileName,
+          admin,
+        ),
+        201,
+      );
+    }
+
+    const page1 = await json<PublicEntriesPage>(
+      await req(
+        "/public/files/" +
+          encodeURIComponent(shareId) +
+          "/entries?path=" +
+          encodeURIComponent(deepPath) +
+          "&limit=1&sort=name&order=asc",
+      ),
+      200,
+    );
+    assert.deepEqual(
+      page1.items.map((item) => item.name),
+      ["第一份.txt"],
+    );
+    assert.ok(page1.nextCursor);
+    assert.ok(page1.nextCursor!.length < 4096);
+    const decoded = JSON.parse(
+      Buffer.from(page1.nextCursor!, "base64url").toString("utf8"),
+    ) as Record<string, unknown>;
+    assert.equal("id" in decoded, false);
+    assert.equal("path" in decoded, false);
+    assert.match(String(decoded.pathHash), /^[a-f0-9]{64}$/);
+
+    const page2 = await json<PublicEntriesPage>(
+      await req(
+        "/public/files/" +
+          encodeURIComponent(shareId) +
+          "/entries?path=" +
+          encodeURIComponent(deepPath) +
+          "&limit=1&sort=name&order=asc&cursor=" +
+          encodeURIComponent(page1.nextCursor!),
+      ),
+      200,
+    );
+    assert.deepEqual(
+      page2.items.map((item) => item.name),
+      ["第二份.txt"],
+    );
+    assert.equal(page2.nextCursor, null);
+
+    // Reusing the cursor against the parent folder or share root must still fail with 400.
+    await expect(
+      await req(
+        "/public/files/" +
+          encodeURIComponent(shareId) +
+          "/entries?path=" +
+          encodeURIComponent(parentPath) +
+          "&limit=1&sort=name&order=asc&cursor=" +
+          encodeURIComponent(page1.nextCursor!),
+      ),
+      400,
+    );
+    await expect(
+      await req(
+        "/public/files/" +
+          encodeURIComponent(shareId) +
+          "/entries?limit=1&sort=name&order=asc&cursor=" +
+          encodeURIComponent(page1.nextCursor!),
+      ),
+      400,
     );
   } finally {
     await dispose();
