@@ -46,9 +46,15 @@ bun run deploy --dry-run
 | Standalone              | `node scripts/test-management-https.mjs --compose`           | 重建容器，复用 SQLite 与文件卷     |
 | workerd                 | `node scripts/test-management-https.mjs --compose --workerd` | 重建容器，复用本地 D1 与 R2 卷     |
 
-三种环境使用相同的 HTTPS 断言。除登录、授权、配额及审计外，还会在 WebDAV 复制前取得同步游标，移动并删除副本，重启后验证增量事件、资源 ID 和重复读取。预览使用重启前的 ETag，检查 Range、过期版本及未授权读取。CI 分别在 Davora 和 Distribution tests 中执行这些检查。
+三种环境使用相同的 HTTPS 断言。除登录、授权、配额及审计外，还会在 WebDAV 复制前取得同步游标，移动并删除副本，重启后验证增量事件、资源 ID 和重复读取；同时覆盖条件写并发冲突（一个成功、一个 412）、客户端断流保留旧文件、共享定时清理入口（对象观察/退休与过期会话清理）、权限撤销和预览。预览使用重启前的 ETag，检查 Range、过期版本及未授权读取。CI 分别在 Davora 和 Distribution tests 中执行这些检查。
 
-此处的 Cloudflare 测试仅使用本地运行时。真实云端、Finder 挂载、定时清理、迁移回退与公网性能需要独立验收。
+迁移与基准工具：
+
+- `node --test test/migration.test.ts test/benchmark.test.ts`：版本化归档、Standalone 与 Workers 运行时互迁、中断续传/重启、校验失败阻止切换、取消清理与维护入口；基准脚本的小流量自测。
+- `node scripts/test-migration-https.mjs`：在两套本地 Compose 镜像之间演练 Standalone ↔ workerd 迁移、目标备份、恢复与回退（需先由 `test-management-https.mjs --compose*` 构建镜像；也可设置镜像环境变量）。
+- `node scripts/benchmark.ts --url ... --user ... --profile loopback|lan|public --container ... --output report.json`：同一客户端测量列目录延迟、大文件吞吐和峰值内存。具体实测结果、故障注入映射与已知限制见[验证记录](validation.md)。
+
+此处的 Cloudflare 测试仅使用本地运行时。真实云端、Finder 原生挂载和公网链路需要在部署环境单独执行并记录；详见[验证记录](validation.md)。
 
 ## Standalone
 
