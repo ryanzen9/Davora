@@ -513,34 +513,80 @@ migrationAdmin.post("/import/sessions", async (c) => {
       409,
     );
   }
-  if (!(await targetFreshness(db)))
-    return c.json(
+  const notFresh = () =>
+    c.json(
       {
         error: "Target instance already contains user data; import only into a fresh instance",
         code: "target_not_empty",
       },
       409,
     );
+  if (!(await targetFreshness(db))) return notFresh();
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
+  const freshSql = `(SELECT COUNT(*) FROM users)=1
+    AND (SELECT COUNT(*) FROM users WHERE role='admin' AND disabled_at IS NULL)=1
+    AND (SELECT COUNT(*) FROM dav_resources)=1
+    AND (SELECT COUNT(*) FROM dav_resources WHERE kind='file' OR path<>'/')=0
+    AND (SELECT COUNT(*) FROM credentials)=0
+    AND (SELECT COUNT(*) FROM directory_grants)=0
+    AND (SELECT COUNT(*) FROM public_shares)=0
+    AND (SELECT COUNT(*) FROM dav_uploads)=0
+    AND (SELECT COUNT(*) FROM dav_commits)=0
+    AND (SELECT COUNT(*) FROM instance_setup)=1`;
+  let created: { meta: { changes: number } }[];
   try {
-    await db.batch([
+    // Freshness, freeze acquisition and session creation are one write
+    // transaction: a concurrent mutation either commits before it (freshness
+    // fails and nothing is created) or is fenced by the freeze triggers below.
+    created = await db.batch([
       db
         .prepare(
-          "INSERT INTO migration_freeze(id,token,kind,reference_id,actor_id,created_at) VALUES(1,?,'import',?,?,?)",
+          `INSERT INTO migration_freeze(id,token,kind,reference_id,actor_id,created_at)
+           SELECT 1,?,'import',?,?,?
+           WHERE NOT EXISTS(SELECT 1 FROM migration_freeze WHERE id=1) AND ${freshSql}`,
         )
         .bind(crypto.randomUUID(), id, c.get("webPrincipal").id, now),
       db
         .prepare(
-          "INSERT INTO import_sessions(id,manifest,manifest_sha256,metadata_verified,status,created_at,updated_at) VALUES(?,?,?,0,'uploading',?,?)",
+          `INSERT INTO import_sessions(id,manifest,manifest_sha256,metadata_verified,status,created_at,updated_at)
+           SELECT ?,?,?,0,'uploading',?,?
+           WHERE EXISTS(SELECT 1 FROM migration_freeze WHERE id=1 AND kind='import' AND reference_id=?)`,
         )
-        .bind(id, JSON.stringify(manifest), digest, now, now),
+        .bind(id, JSON.stringify(manifest), digest, now, now, id),
     ]);
   } catch {
     const raced = await readMigrationFreeze(db);
     if (raced)
       return c.json({ error: "Another migration operation started", code: "already_frozen" }, 409);
     throw new Error("Unable to create import session");
+  }
+  if (created[0]?.meta.changes !== 1 || created[1]?.meta.changes !== 1) {
+    const raced = await readMigrationFreeze(db);
+    if (raced) {
+      if (raced.kind === "import" && raced.reference_id) {
+        const session = await loadSession(db, raced.reference_id);
+        if (session && session.manifestSha256 === digest)
+          return c.json(
+            {
+              error: "Import session already in progress; resume it instead",
+              code: "import_in_progress",
+              sessionId: session.id,
+              manifestSha256: digest,
+              resumable: true,
+            },
+            409,
+          );
+      }
+      return c.json(
+        {
+          error: "Writes are already paused by another migration operation",
+          code: raced.kind === "export" ? "frozen_by_export" : "frozen_by_other_import",
+        },
+        409,
+      );
+    }
+    return notFresh();
   }
   return c.json(
     {
@@ -843,13 +889,17 @@ migrationAdmin.post("/import/sessions/:id/finalize", async (c) => {
   const summary = computeMetadataSummary(doc);
   const now = new Date().toISOString();
   const statements = [
+    // Freeze triggers reject application mutations in SQLite/D1. Removing the
+    // freeze as the first statement of this single transaction lets the metadata
+    // replacement below run; if any statement or verification guard fails, the
+    // rollback restores both the freeze and the previous target metadata.
+    db
+      .prepare("DELETE FROM migration_freeze WHERE id=1 AND kind='import' AND reference_id=?")
+      .bind(session.id),
     ...applyMetadataStatements(db, doc),
     db.prepare("DELETE FROM import_objects WHERE session_id=?").bind(session.id),
     db.prepare("DELETE FROM import_metadata WHERE session_id=?").bind(session.id),
     db.prepare("DELETE FROM import_sessions WHERE id=?").bind(session.id),
-    db
-      .prepare("DELETE FROM migration_freeze WHERE id=1 AND kind='import' AND reference_id=?")
-      .bind(session.id),
   ];
   const started = Date.now();
   try {

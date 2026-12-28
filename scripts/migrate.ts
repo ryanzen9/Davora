@@ -52,7 +52,22 @@ function connect(flags: Args): DavoraClient {
       ? flags.password
       : process.env.DAVORA_MIGRATE_PASSWORD;
   if (!password) throw new MigrationError("Provide --password or set DAVORA_MIGRATE_PASSWORD");
-  return new DavoraClient(url, user, password, flags.insecure === true);
+  const headers: Record<string, string> = {};
+  if (process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET) {
+    headers["CF-Access-Client-Id"] = process.env.CF_ACCESS_CLIENT_ID;
+    headers["CF-Access-Client-Secret"] = process.env.CF_ACCESS_CLIENT_SECRET;
+  }
+  const rawHeaders = Array.isArray(flags.header)
+    ? flags.header
+    : typeof flags.header === "string"
+      ? [flags.header]
+      : [];
+  for (const raw of rawHeaders) {
+    const separator = raw.indexOf(":");
+    if (separator < 1) throw new MigrationError("--header requires NAME:VALUE");
+    headers[raw.slice(0, separator).trim()] = raw.slice(separator + 1).trim();
+  }
+  return new DavoraClient(url, user, password, flags.insecure === true, headers);
 }
 
 function usage(): string {

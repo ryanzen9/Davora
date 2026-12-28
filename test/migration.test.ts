@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import http from "node:http";
 import https from "node:https";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -132,10 +133,15 @@ function basic(username: string, secret: string): string {
 async function runCli(
   args: string[],
   password?: string,
+  extraEnv: Record<string, string> = {},
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const child = spawn(process.execPath, ["scripts/migrate.ts", ...args], {
     cwd: resolve("."),
-    env: { ...process.env, ...(password ? { DAVORA_MIGRATE_PASSWORD: password } : {}) },
+    env: {
+      ...process.env,
+      ...(password ? { DAVORA_MIGRATE_PASSWORD: password } : {}),
+      ...extraEnv,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -329,6 +335,17 @@ it("migrates a populated Standalone instance to a fresh Standalone target via th
       ).status,
       201,
     );
+    assert.equal(
+      (
+        await httpsRequest(
+          origin,
+          "POST",
+          `/api/v1/resources/upload?parentId=${docsId}&name=empty.txt`,
+          { headers: { Cookie: ownerCookie }, body: "" },
+        )
+      ).status,
+      201,
+    );
     const files = (
       await httpsRequest(origin, "GET", `/api/v1/resources?parentId=${docsId}`, {
         headers: { Cookie: ownerCookie },
@@ -505,9 +522,9 @@ it("migrates a populated Standalone instance to a fresh Standalone target via th
     assert.match(verifyResult.stdout, /OK: archive/);
     const archive = await inspectArchive(archivePath);
     assert.equal(archive.manifest.stats.users, 3);
-    assert.equal(archive.manifest.stats.files, 4);
-    assert.ok(archive.manifest.stats.totalBytes > 0);
-    assert.ok(archive.manifest.objects.length >= 3);
+    assert.equal(archive.manifest.stats.files, 5);
+    assert.equal(archive.manifest.stats.totalBytes, 95);
+    assert.equal(archive.manifest.objects.length, 4);
     // Export resumed writes on the source and left the source data intact.
     assert.equal(
       (
@@ -610,6 +627,14 @@ it("migrates a populated Standalone instance to a fresh Standalone target via th
       targetPng.items.find((i) => i.name === "pixel.png")!.id,
       files.items.find((i) => i.name === "pixel.png")!.id,
     );
+    const targetEmpty = await httpsRequest(
+      target.origin,
+      "GET",
+      `/api/v1/resources/${files.items.find((i) => i.name === "empty.txt")!.id}/content`,
+      { headers: { Cookie: targetOwnerCookie } },
+    );
+    assert.equal(targetEmpty.status, 200);
+    assert.equal(targetEmpty.body.byteLength, 0);
     // Public share ID and content preserved.
     const publicContent = await httpsRequest(target.origin, "GET", share.contentUrl);
     assert.equal(publicContent.status, 200);
@@ -783,6 +808,24 @@ it("migrates across Cloudflare Worker D1/R2 and Standalone in both directions wi
       })
     ).json() as { items: { id: string; name: string }[] };
     const cloudFile = docsListing.items.find((item) => item.name === "cloud.txt")!;
+    assert.equal(
+      (
+        await httpsRequest(
+          worker.server.origin,
+          "POST",
+          `/api/v1/resources/upload?parentId=${docsId}&name=empty.txt`,
+          { headers: { Cookie: ownerCookie }, body: "" },
+        )
+      ).status,
+      201,
+    );
+    const emptyFile = (
+      (
+        await httpsRequest(worker.server.origin, "GET", `/api/v1/resources?parentId=${docsId}`, {
+          headers: { Cookie: ownerCookie },
+        })
+      ).json() as { items: { id: string; name: string }[] }
+    ).items.find((item) => item.name === "empty.txt")!;
     const ownerCredential = (
       await httpsRequest(worker.server.origin, "POST", "/api/v1/credentials", {
         headers: { Cookie: ownerCookie },
@@ -842,7 +885,9 @@ it("migrates across Cloudflare Worker D1/R2 and Standalone in both directions wi
     assert.equal(exported.code, 0, exported.stderr + exported.stdout);
     const archive = await inspectArchive(workerArchive);
     assert.equal(archive.manifest.stats.users, 3);
-    assert.equal(archive.manifest.stats.files, 2);
+    assert.equal(archive.manifest.stats.files, 3);
+    assert.equal(archive.manifest.stats.totalBytes, 43);
+    assert.equal(archive.manifest.objects.length, 3);
     assert.equal(archive.manifest.source.label, "cloudflare-worker");
 
     // Import into a fresh Standalone target.
@@ -892,6 +937,14 @@ it("migrates across Cloudflare Worker D1/R2 and Standalone in both directions wi
     );
     assert.equal(standaloneCloud.status, 200);
     assert.deepEqual(standaloneCloud.body, payload);
+    const standaloneEmpty = await httpsRequest(
+      standalone.origin,
+      "GET",
+      `/api/v1/resources/${emptyFile.id}/content`,
+      { headers: { Cookie: standaloneOwner } },
+    );
+    assert.equal(standaloneEmpty.status, 200);
+    assert.equal(standaloneEmpty.body.byteLength, 0);
     assert.equal(
       (
         await httpsRequest(standalone.origin, "GET", `/dav/Docs/dav.bin`, {
@@ -969,6 +1022,14 @@ it("migrates across Cloudflare Worker D1/R2 and Standalone in both directions wi
     );
     assert.equal(workerCloud.status, 200);
     assert.equal(sha256(workerCloud.body), sha256(payload));
+    const workerEmpty = await httpsRequest(
+      workerTarget.server.origin,
+      "GET",
+      `/api/v1/resources/${emptyFile.id}/content`,
+      { headers: { Cookie: workerOwner } },
+    );
+    assert.equal(workerEmpty.status, 200);
+    assert.equal(workerEmpty.body.byteLength, 0);
     assert.equal(
       (
         await httpsRequest(workerTarget.server.origin, "GET", `/dav/Docs/dav.bin`, {
@@ -1466,6 +1527,36 @@ it("checksum and stored-object failures block cutover, while repair or cancel le
       401,
     );
 
+    const nonEmptyBackup = join(root, "target-nonempty-backup.davora.tar");
+    const rejectedImport = await runCli(
+      [
+        "import",
+        "--url",
+        target.origin,
+        "--user",
+        "admin",
+        "--input",
+        archivePath,
+        "--backup",
+        nonEmptyBackup,
+        "--insecure",
+      ],
+      PASSWORD,
+    );
+    assert.notEqual(rejectedImport.code, 0);
+    assert.match(rejectedImport.stderr, /target_not_empty/);
+    assert.ok((await stat(nonEmptyBackup)).size > 0);
+    assert.equal(
+      (
+        (
+          await httpsRequest(target.origin, "GET", "/api/v1/admin/migration/status", {
+            headers: { Cookie: adminAfterImport },
+          })
+        ).json() as { frozen: boolean }
+      ).frozen,
+      false,
+    );
+
     // Cancel cleans uploaded objects and unfreezes a fresh target without touching metadata.
     cancelTarget = await createStandaloneServer({
       host: "127.0.0.1",
@@ -1690,6 +1781,133 @@ it("import verification guard rejects mismatched totals in the commit transactio
     );
     assert.equal(await db.prepare("SELECT id FROM users WHERE id='guard-user'").first(), null);
     assert.equal(await db.prepare("SELECT id FROM import_verifications WHERE id=1").first(), null);
+  } finally {
+    db.close();
+  }
+});
+
+it("migration CLI forwards Cloudflare Access environment and --header authentication headers", async () => {
+  const received: { path: string; headers: http.IncomingHttpHeaders }[] = [];
+  const server = http.createServer((req, res) => {
+    received.push({ path: req.url ?? "", headers: req.headers });
+    const allowed =
+      req.headers["cf-access-client-id"] === "access-id" &&
+      req.headers["cf-access-client-secret"] === "access-secret" &&
+      req.headers["x-extra"] === "extra-value" &&
+      req.headers["x-second"] === "second-value";
+    if (!allowed) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Proxy denied" }));
+      return;
+    }
+    if (req.url === "/api/v1/auth/login") {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": "__Host-davora_session=abc123; Path=/",
+      });
+      res.end(JSON.stringify({ user: { id: "admin", username: "admin", role: "admin" } }));
+      return;
+    }
+    if (req.url === "/api/v1/admin/migration/status") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ frozen: false, freeze: null, importSession: null }));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Not found" }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const denied = await runCli(["status", "--url", origin, "--user", "admin"], PASSWORD);
+    assert.notEqual(denied.code, 0);
+    assert.match(denied.stderr, /403/);
+    const allowed = await runCli(
+      [
+        "status",
+        "--url",
+        origin,
+        "--user",
+        "admin",
+        "--header",
+        "X-Extra: extra-value",
+        "--header",
+        "X-Second: second-value",
+      ],
+      PASSWORD,
+      { CF_ACCESS_CLIENT_ID: "access-id", CF_ACCESS_CLIENT_SECRET: "access-secret" },
+    );
+    assert.equal(allowed.code, 0, allowed.stderr);
+    assert.match(allowed.stdout, /"frozen": false/);
+    const paths = received.filter((item) => item.headers["x-extra"] === "extra-value");
+    assert.ok(paths.some((item) => item.path === "/api/v1/auth/login"));
+    assert.ok(paths.some((item) => item.path === "/api/v1/admin/migration/status"));
+    assert.ok(
+      paths.every(
+        (item) =>
+          item.headers["cf-access-client-id"] === "access-id" &&
+          item.headers["cf-access-client-secret"] === "access-secret" &&
+          item.headers["x-second"] === "second-value",
+      ),
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it("database freeze triggers fence in-flight mutations and Store.commit returns 423", async () => {
+  const { openSqliteDatabase, applySqliteMigrations } = await import("../src/storage/sqlite.ts");
+  const { Store, DavError } = await import("../src/dav/store.ts");
+  const db = openSqliteDatabase(":memory:");
+  try {
+    applySqliteMigrations(db);
+    await db.prepare("INSERT INTO users(id,username) VALUES('u','u')").run();
+    await db
+      .prepare(
+        "INSERT INTO migration_freeze(id,token,kind,created_at) VALUES(1,'freeze-token','export','2026-01-01T00:00:00.000Z')",
+      )
+      .run();
+    await assert.rejects(
+      () => db.prepare("UPDATE users SET disabled_at='2026-01-01' WHERE id='u'").run(),
+      /DAVORA_MIGRATION_FROZEN/,
+    );
+    await assert.rejects(
+      () =>
+        db
+          .prepare(
+            "INSERT INTO credentials(id,user_id,label,secret_hash,scope_path,permission) VALUES('c','u','dev',?,'/','read')",
+          )
+          .bind("a".repeat(64))
+          .run(),
+      /DAVORA_MIGRATION_FROZEN/,
+    );
+    await assert.rejects(
+      () => db.prepare("DELETE FROM dav_resources WHERE user_id='u' AND path='/'").run(),
+      /DAVORA_MIGRATION_FROZEN/,
+    );
+    await assert.rejects(
+      () =>
+        db.prepare("INSERT INTO dav_commits(id,user_id,created_at) VALUES('op','u','now')").run(),
+      /DAVORA_MIGRATION_FROZEN/,
+    );
+    const store = new Store(db, "u");
+    const revision = await store.revision();
+    await assert.rejects(
+      () =>
+        store.commit(revision, [
+          store.statement("UPDATE dav_spaces SET revision=revision WHERE user_id='u'"),
+        ]),
+      (error: unknown) =>
+        error instanceof DavError && error.status === 423 && error.code === "migration_frozen",
+    );
+    assert.equal(await store.revision(), revision);
+    assert.ok(await db.prepare("SELECT token FROM migration_freeze WHERE id=1").first());
+    await db.prepare("DELETE FROM migration_freeze WHERE id=1").run();
+    await db.prepare("UPDATE users SET disabled_at=NULL WHERE id='u'").run();
+    assert.equal(
+      await db.prepare("SELECT disabled_at FROM users WHERE id='u'").first("disabled_at"),
+      null,
+    );
   } finally {
     db.close();
   }

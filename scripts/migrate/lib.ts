@@ -207,6 +207,7 @@ async function readEntry(path: string, entry: TarEntry): Promise<Buffer> {
 
 async function hashEntry(path: string, entry: TarEntry): Promise<{ sha256: string; size: number }> {
   const hash = createHash("sha256");
+  if (entry.size === 0) return { sha256: hash.digest("hex"), size: 0 };
   let size = 0;
   const stream = createReadStream(path, {
     start: entry.offset,
@@ -352,6 +353,7 @@ export class DavoraClient {
     extra: Record<string, string | number> = {},
   ): Record<string, string | number> {
     return {
+      ...this.extraHeaders,
       Origin: this.origin,
       "User-Agent": "davora-migrate/1",
       ...(this.cookie ? { Cookie: this.cookie } : {}),

@@ -982,7 +982,7 @@ export async function handleDav(c: Ctx) {
     }
     return new Response(null, { status: 405, headers: { Allow: METHODS } });
   } catch (error) {
-    const failure = error instanceof ConcurrentChangeError ? await classifyConflict(c) : error;
+    let failure = error instanceof ConcurrentChangeError ? await classifyConflict(c) : error;
     if (failure instanceof LockProtocolError && !c.get("operationGuard")) {
       const hrefs = failure.paths.map((path) => `<D:href>${xmlEscape(path)}</D:href>`).join("");
       return new Response(
@@ -995,6 +995,9 @@ export async function handleDav(c: Ctx) {
           },
         },
       );
+    }
+    if (String(failure).includes("DAVORA_MIGRATION_FROZEN")) {
+      failure = new DavError(423, "Writes paused for migration", "migration_frozen");
     }
     if (failure instanceof DavError) {
       const headers: Record<string, string> = {

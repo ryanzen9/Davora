@@ -76,3 +76,205 @@ WHEN (SELECT COUNT(*) FROM users) <> NEW.users
 BEGIN
   SELECT RAISE(ABORT, 'DAVORA_IMPORT_VERIFICATION_FAILED');
 END;
+
+-- Application tables are fenced in SQLite/D1 while a migration freeze exists,
+-- so requests that passed HTTP middleware before the freeze cannot commit later.
+-- Import finalization deletes the freeze row as the first statement of its single
+-- transaction; a failed transaction rolls that deletion back with the freeze intact.
+CREATE TRIGGER IF NOT EXISTS migration_freeze_users_insert BEFORE INSERT ON users
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_users_update BEFORE UPDATE ON users
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_users_delete BEFORE DELETE ON users
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_credentials_insert BEFORE INSERT ON credentials
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_credentials_update BEFORE UPDATE ON credentials
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_credentials_delete BEFORE DELETE ON credentials
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_directory_grants_insert BEFORE INSERT ON directory_grants
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_directory_grants_update BEFORE UPDATE ON directory_grants
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_directory_grants_delete BEFORE DELETE ON directory_grants
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_spaces_insert BEFORE INSERT ON dav_spaces
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_spaces_update BEFORE UPDATE ON dav_spaces
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_spaces_delete BEFORE DELETE ON dav_spaces
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_usage_insert BEFORE INSERT ON dav_usage
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_usage_update BEFORE UPDATE ON dav_usage
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_usage_delete BEFORE DELETE ON dav_usage
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_resources_insert BEFORE INSERT ON dav_resources
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_resources_update BEFORE UPDATE ON dav_resources
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_resources_delete BEFORE DELETE ON dav_resources
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_uploads_insert BEFORE INSERT ON dav_uploads
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_uploads_update BEFORE UPDATE ON dav_uploads
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_uploads_delete BEFORE DELETE ON dav_uploads
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_locks_insert BEFORE INSERT ON dav_locks
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_locks_update BEFORE UPDATE ON dav_locks
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_locks_delete BEFORE DELETE ON dav_locks
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_commits_insert BEFORE INSERT ON dav_commits
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_commits_update BEFORE UPDATE ON dav_commits
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_dav_commits_delete BEFORE DELETE ON dav_commits
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_public_shares_insert BEFORE INSERT ON public_shares
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_public_shares_update BEFORE UPDATE ON public_shares
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_public_shares_delete BEFORE DELETE ON public_shares
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_instance_setup_insert BEFORE INSERT ON instance_setup
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_instance_setup_update BEFORE UPDATE ON instance_setup
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;
+
+CREATE TRIGGER IF NOT EXISTS migration_freeze_instance_setup_delete BEFORE DELETE ON instance_setup
+WHEN EXISTS (SELECT 1 FROM migration_freeze WHERE id = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'DAVORA_MIGRATION_FROZEN');
+END;

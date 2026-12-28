@@ -42,7 +42,7 @@ Keep the target restricted while validating. Update clients' HTTPS addresses (Fi
 
 ## Freeze and export
 
-Export first creates an export freeze through the admin session (`POST /api/v1/admin/migration/freeze`). While frozen, every application mutation (REST, DAV write methods, admin APIs) returns `423 migration_frozen`, and maintenance skips object/auth cleanup; read requests and migration admin endpoints remain reachable. Metadata is read in one database transaction, then every referenced object is downloaded and checksummed.
+Export first creates an export freeze through the admin session (`POST /api/v1/admin/migration/freeze`). While frozen, every application mutation (REST, DAV write methods, admin APIs) returns `423 migration_frozen`, and maintenance skips object/auth cleanup; read requests and migration admin endpoints remain reachable. SQLite/D1 triggers enforce the freeze on application tables as well, so requests already streaming or waiting to commit after passing the HTTP middleware cannot land after the snapshot; when creating an import session, target fresh-scaffold preflight, freeze acquisition and session creation happen in one write transaction. Metadata is read in one database transaction, then every referenced object is downloaded and checksummed.
 
 ```sh
 umask 077
