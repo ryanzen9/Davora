@@ -273,7 +273,10 @@ it("admins publish selected files and the public REST API exposes metadata and c
     assert.equal(content.headers.get("Content-Type"), "text/markdown");
     assert.equal(content.headers.get("ETag"), share.etag);
     assert.equal(content.headers.get("Accept-Ranges"), "bytes");
-    assert.equal(content.headers.get("Content-Disposition"), "attachment");
+    assert.equal(
+      content.headers.get("Content-Disposition"),
+      `attachment; filename="article.md"; filename*=UTF-8''article.md`,
+    );
     assert.equal(content.headers.get("X-Content-Type-Options"), "nosniff");
     assert.equal(content.headers.get("Access-Control-Allow-Origin"), "*");
     assert.equal(content.headers.get("Cache-Control"), "no-store");
@@ -832,7 +835,10 @@ it("admins publish folders and the public REST API browses nested directories sa
       "/content?path=%2Fguides%2Fdeep%2Fmanual.md";
     const manualRes = await expect(await req(manualPath), 200);
     assert.equal(manualRes.headers.get("Access-Control-Allow-Origin"), "*");
-    assert.equal(manualRes.headers.get("Content-Disposition"), "attachment");
+    assert.equal(
+      manualRes.headers.get("Content-Disposition"),
+      `attachment; filename="manual.md"; filename*=UTF-8''manual.md`,
+    );
     assert.equal(manualRes.headers.get("Content-Type"), "text/markdown");
     assert.equal(await manualRes.text(), "# Deep manual");
     const manualRange = await expect(
@@ -840,6 +846,10 @@ it("admins publish folders and the public REST API browses nested directories sa
       206,
     );
     assert.equal(manualRange.headers.get("Content-Range"), "bytes 0-5/13");
+    assert.equal(
+      manualRange.headers.get("Content-Disposition"),
+      manualRes.headers.get("Content-Disposition"),
+    );
     assert.equal(await manualRange.text(), "# Deep");
     await expect(
       await req(manualPath, "GET", undefined, undefined, { "If-None-Match": fileItem.item.etag }),
@@ -847,6 +857,10 @@ it("admins publish folders and the public REST API browses nested directories sa
     );
     const manualHead = await expect(await req(manualPath, "HEAD"), 200);
     assert.equal(manualHead.headers.get("Content-Length"), "13");
+    assert.equal(
+      manualHead.headers.get("Content-Disposition"),
+      manualRes.headers.get("Content-Disposition"),
+    );
     assert.equal(await manualHead.text(), "");
     await expect(
       await req(manualPath, "GET", undefined, undefined, { Range: "bytes=99-120" }),
@@ -1075,6 +1089,14 @@ it("paginates deep multibyte folder paths using fixed-length pathHash cursors", 
       ["第一份.txt"],
     );
     assert.ok(page1.nextCursor);
+    const download = await expect(
+      await req(page1.items[0]!.contentUrl!.slice("/api/v1".length)),
+      200,
+    );
+    assert.equal(
+      download.headers.get("Content-Disposition"),
+      `attachment; filename="___.txt"; filename*=UTF-8''${encodeURIComponent("第一份.txt")}`,
+    );
     assert.ok(page1.nextCursor!.length < 4096);
     const decoded = JSON.parse(
       Buffer.from(page1.nextCursor!, "base64url").toString("utf8"),

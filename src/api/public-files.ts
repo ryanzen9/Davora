@@ -28,6 +28,7 @@ type Row = {
   publishedBy: string;
 };
 type StoredPublicFile = {
+  name: string;
   object_key: string;
   size: number;
   content_type: string | null;
@@ -71,6 +72,7 @@ type ItemRow = Row & {
   entryVersion: string | null;
 };
 type ContentRow = {
+  rootPath: string;
   rootKind: ShareKind;
   rootObjectKey: string | null;
   rootSize: number;
@@ -384,6 +386,15 @@ publicAdmin.delete("/public-files/:id", async (c) => {
   return result ? c.body(null, 204) : c.json({ error: "Public share not found" }, 404);
 });
 
+function attachmentDisposition(name: string) {
+  const fallback = name.replace(/[^ -~]|["\\%]/gu, "_");
+  const encoded = encodeURIComponent(name).replace(
+    /['()*]/g,
+    (char) => "%" + char.charCodeAt(0).toString(16).toUpperCase(),
+  );
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
 async function serveStoredFile(c: Ctx, resource: StoredPublicFile) {
   const runtime = getRuntime(c);
   const currentEtag = etag(resource.version);
@@ -400,7 +411,7 @@ async function serveStoredFile(c: Ctx, resource: StoredPublicFile) {
     "Accept-Ranges": "bytes",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
-    "Content-Disposition": "attachment",
+    "Content-Disposition": attachmentDisposition(resource.name),
     "Content-Security-Policy": "sandbox",
   });
   if (isNotModified(c.req.raw.headers, version)) {
@@ -583,7 +594,7 @@ publicApi.get("/files/:id/content", async (c) => {
   }
   const row = await getRuntime(c)
     .db.prepare(
-      `SELECT r.kind AS rootKind,r.object_key AS rootObjectKey,r.size AS rootSize,r.content_type AS rootContentType,r.modified_at AS rootModifiedAt,r.version AS rootVersion,
+      `SELECT r.path AS rootPath,r.kind AS rootKind,r.object_key AS rootObjectKey,r.size AS rootSize,r.content_type AS rootContentType,r.modified_at AS rootModifiedAt,r.version AS rootVersion,
         t.kind AS entryKind,t.object_key AS entryObjectKey,t.size AS entrySize,t.content_type AS entryContentType,t.modified_at AS entryModifiedAt,t.version AS entryVersion
       FROM public_shares p
       JOIN dav_resources r ON r.id=p.resource_id AND r.path<>'/'
@@ -601,6 +612,7 @@ publicApi.get("/files/:id/content", async (c) => {
     if (relPath !== null)
       return c.json({ error: "Path parameter is only supported for folder shares" }, 400);
     return serveStoredFile(c, {
+      name: leaf(row.rootPath),
       object_key: row.rootObjectKey!,
       size: row.rootSize,
       content_type: row.rootContentType,
@@ -612,6 +624,7 @@ publicApi.get("/files/:id/content", async (c) => {
   if (row.entryKind === null) return c.json({ error: "Public file not found" }, 404);
   if (row.entryKind !== "file") return c.json({ error: "Path is not a file" }, 400);
   return serveStoredFile(c, {
+    name: leaf(relPath),
     object_key: row.entryObjectKey!,
     size: row.entrySize!,
     content_type: row.entryContentType,
