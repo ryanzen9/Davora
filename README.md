@@ -89,4 +89,4 @@ docker run -d --pull=always --name davora-workerd --init --restart unless-stoppe
 
 ## 项目资料
 
-[部署与升级](docs/deployment.md) · [本地开发](docs/development.md) · [变更日志](CHANGELOG.md) · [OpenAPI](docs/openapi.json) · [贡献指南](CONTRIBUTING.md) · [报告问题](https://github.com/ryanzen9/Davora/issues) · [安全报告](SECURITY.md) · [MIT 许可](LICENSE)
+[部署与升级](docs/deployment.md) · [迁移、备份与恢复](docs/migration.md) · [验证记录](docs/validation.md) · [本地开发](docs/development.md) · [变更日志](CHANGELOG.md) · [OpenAPI](docs/openapi.json) · [贡献指南](CONTRIBUTING.md) · [报告问题](https://github.com/ryanzen9/Davora/issues) · [安全报告](SECURITY.md) · [MIT 许可](LICENSE)

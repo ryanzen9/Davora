@@ -7,9 +7,32 @@ import { getRuntime } from "./runtime/context.ts";
 import { runMaintenance } from "./runtime/maintenance.ts";
 import { handleDav } from "./dav/handler.ts";
 import { handleChanges } from "./dav/changes.ts";
+import { writesPaused } from "./migration/state.ts";
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PROPFIND", "REPORT"]);
 
 export function createApp() {
   const app = new Hono<AppEnv>();
+
+  // A migration freeze pauses every application mutation while export/import
+  // reads or replaces the instance. Migration admin endpoints stay reachable
+  // through their own session-authenticated routes, as do login/logout.
+  app.use("*", async (c, next) => {
+    if (SAFE_METHODS.has(c.req.method.toUpperCase())) return next();
+    const runtime = getRuntime(c);
+    const path = runtime.requestOrigin(c.req.raw).url.pathname;
+    if (
+      path.startsWith("/api/v1/admin/migration/") ||
+      path === "/api/v1/auth/login" ||
+      path === "/api/v1/auth/logout" ||
+      !(path.startsWith("/api/") || path === "/dav" || path.startsWith("/dav/"))
+    )
+      return next();
+    const freeze = await writesPaused(runtime.db);
+    if (freeze)
+      return c.json({ error: "Writes are paused for migration", code: "migration_frozen" }, 423);
+    return next();
+  });
 
   app.get("/ping", (c) => c.text("pong"));
   app.get("/api/ready", async (c) => {

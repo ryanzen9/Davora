@@ -29,6 +29,7 @@ jobs:
           node-version: 24
       - run: node scripts/test-management-https.mjs --compose
       - run: node scripts/test-management-https.mjs --compose --workerd
+      - run: node scripts/test-migration-https.mjs
       - run: bash scripts/release/package.sh "$ARCH"
       - run: bash scripts/release/test-native.sh "$ARCH"
       - name: Save the tested images for publication

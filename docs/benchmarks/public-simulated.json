@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "timestamp": "2026-12-28T01:55:54.069Z",
+  "profile": "public",
+  "label": "public-simulated-rtt50-mbit20",
+  "origin": "https://127.0.0.1:18790",
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "osRelease": "27.3.0",
+    "node": "v26.8.2"
+  },
+  "workload": {
+    "directoryFiles": 50,
+    "listIterations": 20,
+    "largeFileBytes": 33554432
+  },
+  "listing": {
+    "propfind": {
+      "count": 20,
+      "minMs": 56.076,
+      "meanMs": 83.41,
+      "p50Ms": 78.765,
+      "p95Ms": 102.661,
+      "maxMs": 122.866
+    },
+    "rest": {
+      "count": 20,
+      "minMs": 56.084,
+      "meanMs": 74.817,
+      "p50Ms": 67.53,
+      "p95Ms": 98.671,
+      "maxMs": 109.324
+    }
+  },
+  "throughput": {
+    "uploadBytes": 33554432,
+    "uploadSeconds": 27.06,
+    "uploadMiBPerSecond": 1.18,
+    "downloadBytes": 33554432,
+    "downloadSeconds": 23.213,
+    "downloadMiBPerSecond": 1.38,
+    "checksumVerified": true
+  },
+  "memory": {
+    "clientRss": {
+      "baselineBytes": 85147648,
+      "peakBytes": 99598336,
+      "deltaBytes": 14450688
+    },
+    "serverContainer": null
+  }
+}

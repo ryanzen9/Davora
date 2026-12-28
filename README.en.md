@@ -89,4 +89,4 @@ Use **Users → Access** to grant a folder and **Revoke** to disconnect a lost d
 
 ## Project resources
 
-[Deployment and upgrades](docs/deployment.en.md) · [Local development (中文)](docs/development.md) · [Changelog](CHANGELOG.md) · [OpenAPI](docs/openapi.json) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/ryanzen9/Davora/issues) · [Security](SECURITY.md) · [MIT license](LICENSE)
+[Deployment and upgrades](docs/deployment.en.md) · [Migration, backup and recovery](docs/migration.en.md) · [Validation records](docs/validation.en.md) · [Local development (中文)](docs/development.md) · [Changelog](CHANGELOG.md) · [OpenAPI](docs/openapi.json) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/ryanzen9/Davora/issues) · [Security](SECURITY.md) · [MIT license](LICENSE)

@@ -62,6 +62,7 @@ it("SQLite migrator initializes an empty database, upgrades an older schema, and
       "0006_system.sql",
       "0007_lock_owner.sql",
       "0008_public_files.sql",
+      "0009_migration_state.sql",
     ]);
     assert.equal(
       await db
@@ -81,7 +82,7 @@ it("SQLite migrator initializes an empty database, upgrades an older schema, and
     db = openSqliteDatabase(dbPath);
     const repeat = applySqliteMigrations(db);
     assert.deepEqual(repeat.applied, []);
-    assert.equal(repeat.total, 8);
+    assert.equal(repeat.total, 9);
     db.close();
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -251,6 +251,8 @@ export class Store {
         if (outcome && outcome.revision !== revision) throw new ConcurrentChangeError();
         if (outcome && String(commitError).includes("DAVORA_QUOTA_EXCEEDED"))
           throw new DavError(507, "Storage quota exceeded");
+        if (String(commitError).includes("DAVORA_MIGRATION_FROZEN"))
+          throw new DavError(423, "Writes paused for migration", "migration_frozen");
       } catch (error) {
         if (error instanceof DavError) throw error;
       }

@@ -68,4 +68,6 @@ docker run --rm -i --entrypoint tar -v davora-restored:/data "$(docker compose c
 
 将 Compose 中对应数据卷声明改为 `standalone-data: { external: true, name: davora-restored }`，再启动旧版本。不要让旧版本写入已升级的数据卷。
 
-开发者可分别运行 `node scripts/test-management-https.mjs --compose` 和 `node scripts/test-management-https.mjs --compose --workerd` 构建两种镜像，在独立临时项目内测试初始化、认证、WebDAV、重建与授权持久化。测试会删除自己的临时卷。
+需要跨模式迁移、校验失败拦截、回退或可移植备份时，可在停止/限制入口后使用仓库中的[迁移工具](migration.md)导出带版本与 SHA-256 校验的归档，再导入全新的目标实例；`node scripts/test-migration-https.mjs` 会在独立临时项目内演练 Standalone ↔ workerd 迁移、备份、恢复与回退。原始卷备份适合同运行时整卷恢复，逻辑归档适合跨模式和版本迁移。
+
+开发者可分别运行 `node scripts/test-management-https.mjs --compose` 和 `node scripts/test-management-https.mjs --compose --workerd` 构建两种镜像，在独立临时项目内测试初始化、认证、WebDAV、并发冲突、断流、定时清理、重建与授权持久化。测试会删除自己的临时卷。

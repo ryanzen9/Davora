@@ -10,6 +10,7 @@ import { publicAdmin, publicApi } from "../api/public-files.ts";
 import { resources } from "../api/resources.ts";
 import { grants, roots } from "./grants.ts";
 import { accounts } from "./accounts.ts";
+import { migrationAdmin } from "../migration/api.ts";
 import { personalCredentials, adminCredentials } from "./web-credentials.ts";
 import {
   type Role,
@@ -62,7 +63,11 @@ function limited(c: Context<AppEnv>) {
 }
 
 export const web = new Hono<AppEnv>();
-web.onError((_error, c) => c.json({ error: "Service unavailable" }, 503));
+web.onError((error, c) => {
+  if (String(error).includes("DAVORA_MIGRATION_FROZEN"))
+    return c.json({ error: "Writes are paused for migration", code: "migration_frozen" }, 423);
+  return c.json({ error: "Service unavailable" }, 503);
+});
 web.use("*", webBoundary);
 web.get("/setup/status", async (c) =>
   c.json({ initialized: !!(await setupDone(getRuntime(c).db)) }),
@@ -184,6 +189,7 @@ web.patch("/auth/password", requireWebSession, async (c) => {
 // the root-mounted session middleware below.
 web.route("/public", publicApi);
 
+web.route("/admin/migration", migrationAdmin);
 web.route("/admin", accounts);
 web.route("/admin", adminCredentials);
 web.route("/", personalCredentials);
