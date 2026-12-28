@@ -758,6 +758,34 @@ try {
     "unpublish public file",
   );
   checked(await call("GET", publicFile.contentUrl), 404, "revoked public file");
+  const publicFolder = checked(
+    await call("POST", api + "/admin/public-files", {
+      session: admin,
+      data: { resourceId: dir.id },
+    }),
+    201,
+    "publish public folder",
+  ).body.publicFile;
+  assert.equal(publicFolder.kind, "directory");
+  const publicEntries = checked(
+    await call("GET", publicFolder.entriesUrl),
+    200,
+    "public folder entries",
+  );
+  assert.equal(publicEntries.headers["access-control-allow-origin"], "*");
+  assert.ok(publicEntries.body.items.some((item) => item.name === "test.txt"));
+  const publicNested = checked(
+    await call("GET", api + "/public/files/" + publicFolder.id + "/content?path=%2Ftest.txt"),
+    200,
+    "public folder nested content",
+  );
+  assert.equal(publicNested.body, "original");
+  checked(
+    await call("DELETE", api + "/admin/public-files/" + publicFolder.id, { session: admin }),
+    204,
+    "unpublish public folder",
+  );
+  checked(await call("GET", publicFolder.entriesUrl), 404, "revoked public folder");
   // Lift the quota so the cleanup fixture can be staged and deleted.
   checked(
     await call("PATCH", api + "/admin/users/" + user.id + "/quota", {

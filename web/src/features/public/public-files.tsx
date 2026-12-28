@@ -72,7 +72,8 @@ import {
   type CatalogPage,
 } from "./public-files-api";
 
-const categoryIcon = (file: Pick<AdminPublicFile, "name" | "contentType">): LucideIcon => {
+const categoryIcon = (file: Pick<AdminPublicFile, "name" | "kind" | "contentType">): LucideIcon => {
+  if (file.kind === "directory") return Folder;
   const type = file.contentType?.toLowerCase() ?? "";
   const name = file.name.toLowerCase();
   if (type.startsWith("image/") || /\.(png|jpe?g|gif|webp|avif|heic|bmp|tiff?)$/.test(name))
@@ -92,7 +93,7 @@ export function PublicPage() {
   if (!session.capabilities.managePublic) {
     return (
       <p role="alert" className="text-sm text-muted-foreground">
-        You do not have permission to manage public files.
+        You do not have permission to manage public shares.
       </p>
     );
   }
@@ -126,7 +127,8 @@ function PublicWorkspace({ sessionId }: { sessionId: string }) {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Public API</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Choose specific files to expose through a read-only REST API without signing in.
+            Choose specific files or folders to expose through a read-only REST API without signing
+            in.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -144,17 +146,17 @@ function PublicWorkspace({ sessionId }: { sessionId: string }) {
           </Button>
           <Button size="lg" disabled={action.busy} onClick={() => setBrowserOpen(true)}>
             <Plus data-icon="inline-start" />
-            Publish files
+            Publish files & folders
           </Button>
         </div>
       </div>
       <Card className="workspace-panel min-w-0">
         <CardHeader>
-          <CardTitle>Published files</CardTitle>
+          <CardTitle>Published items</CardTitle>
           <CardDescription>
             {query.data
-              ? `${files.length} published file${files.length === 1 ? "" : "s"}${query.hasNextPage ? " — more available" : ""}. API responses never include an account session.`
-              : "Files readable from /api/v1/public/files"}
+              ? `${files.length} published item${files.length === 1 ? "" : "s"}${query.hasNextPage ? " — more available" : ""}. API responses never include an account session.`
+              : "Files and folders readable from /api/v1/public/files"}
           </CardDescription>
         </CardHeader>
         <CardContent className="px-0">
@@ -170,16 +172,16 @@ function PublicWorkspace({ sessionId }: { sessionId: string }) {
                     <EmptyMedia variant="icon">
                       <Globe />
                     </EmptyMedia>
-                    <EmptyTitle>No files are public</EmptyTitle>
+                    <EmptyTitle>No files or folders are public</EmptyTitle>
                     <EmptyDescription>
-                      Publish selected files to make their metadata and content available at
-                      read-only public REST endpoints.
+                      Publish selected files or folders to make their metadata and contents
+                      available at read-only public REST endpoints.
                     </EmptyDescription>
                   </EmptyHeader>
                   <EmptyContent>
                     <Button onClick={() => setBrowserOpen(true)}>
                       <Plus data-icon="inline-start" />
-                      Publish files
+                      Publish files & folders
                     </Button>
                   </EmptyContent>
                 </Empty>
@@ -225,8 +227,9 @@ function PublicWorkspace({ sessionId }: { sessionId: string }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Unpublish {unpublishing?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Its metadata and content endpoints will return 404 immediately. The file stays in its
-              owner's workspace.
+              {unpublishing?.kind === "directory"
+                ? "Its listing, metadata and file download endpoints will return 404 immediately. The folder stays in its owner's workspace."
+                : "Its metadata and content endpoints will return 404 immediately. The file stays in its owner's workspace."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {action.error && (
@@ -243,10 +246,13 @@ function PublicWorkspace({ sessionId }: { sessionId: string }) {
                 event.preventDefault();
                 if (!unpublishing) return;
                 const file = unpublishing;
-                void action.run(async () => {
-                  await unpublishPublicFile(file.id);
-                  setUnpublishing(null);
-                }, "File unpublished");
+                void action.run(
+                  async () => {
+                    await unpublishPublicFile(file.id);
+                    setUnpublishing(null);
+                  },
+                  file.kind === "directory" ? "Folder unpublished" : "File unpublished",
+                );
               }}
             >
               {action.busy ? "Unpublishing…" : "Unpublish"}
@@ -260,7 +266,7 @@ function PublicWorkspace({ sessionId }: { sessionId: string }) {
         </p>
       )}
       <span className="sr-only" aria-live="polite">
-        {files.length} published files
+        {files.length} published items
       </span>
     </section>
   );
@@ -278,10 +284,10 @@ export function PublishedFilesTable({
   onUnpublish: (file: AdminPublicFile) => void;
 }) {
   return (
-    <Table aria-label="Published files">
+    <Table aria-label="Published items">
       <TableHeader>
         <TableRow>
-          <TableHead className="pl-4">File</TableHead>
+          <TableHead className="pl-4">Item</TableHead>
           <TableHead className="hidden @min-[38rem]/workspace:table-cell">Type</TableHead>
           <TableHead className="w-24">Size</TableHead>
           <TableHead className="hidden @min-[48rem]/workspace:table-cell">
@@ -295,6 +301,11 @@ export function PublishedFilesTable({
       <TableBody>
         {files.map((file) => {
           const Icon = categoryIcon(file);
+          const isFolder = file.kind === "directory";
+          const displayEndpoint = isFolder ? (file.entriesUrl ?? file.url) : file.url;
+          const primaryCopyPath = isFolder
+            ? (file.entriesUrl ?? file.url)
+            : (file.contentUrl ?? file.url);
           return (
             <TableRow key={file.id} className="h-16">
               <TableCell className="pl-4 max-w-[280px]">
@@ -313,7 +324,7 @@ export function PublishedFilesTable({
                       {file.path}
                     </p>
                     <p className="truncate font-mono text-[11px] text-muted-foreground">
-                      {file.url}
+                      {displayEndpoint}
                     </p>
                   </div>
                 </div>
@@ -322,7 +333,7 @@ export function PublishedFilesTable({
                 <span className="text-muted-foreground">{fileTypeLabel(file)}</span>
               </TableCell>
               <TableCell className="tabular-nums text-muted-foreground">
-                {formatBytes(file.size)}
+                {isFolder ? "—" : formatBytes(file.size)}
               </TableCell>
               <TableCell
                 className="hidden @min-[48rem]/workspace:table-cell text-muted-foreground whitespace-nowrap"
@@ -332,12 +343,21 @@ export function PublishedFilesTable({
               </TableCell>
               <TableCell className="pr-4">
                 <div className="flex items-center justify-end gap-1">
-                  <Button variant="ghost" size="icon" asChild title="Open metadata endpoint">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    asChild
+                    title={isFolder ? "Open folder entries endpoint" : "Open metadata endpoint"}
+                  >
                     <a
-                      href={file.url}
+                      href={displayEndpoint}
                       target="_blank"
                       rel="noopener noreferrer"
-                      aria-label={`Open metadata for ${file.name} (opens in a new tab)`}
+                      aria-label={
+                        isFolder
+                          ? `Open folder entries for ${file.name} (opens in a new tab)`
+                          : `Open metadata for ${file.name} (opens in a new tab)`
+                      }
                     >
                       <ExternalLink />
                     </a>
@@ -345,9 +365,15 @@ export function PublishedFilesTable({
                   <Button
                     variant="ghost"
                     size="icon"
-                    title="Copy content URL"
-                    aria-label={`Copy content URL for ${file.name}`}
-                    onClick={() => onCopy(file.contentUrl, "Content URL")}
+                    title={isFolder ? "Copy folder entries URL" : "Copy content URL"}
+                    aria-label={
+                      isFolder
+                        ? `Copy folder entries URL for ${file.name}`
+                        : `Copy content URL for ${file.name}`
+                    }
+                    onClick={() =>
+                      onCopy(primaryCopyPath, isFolder ? "Folder API URL" : "Content URL")
+                    }
                   >
                     <Copy />
                   </Button>
@@ -491,15 +517,15 @@ function PublishFilesDialog({
       void queryClient.invalidateQueries({ queryKey: ["session", sessionId] });
     if (result.remaining.length === 0) {
       if (published && already)
-        toast.success(`Published ${published} files; ${already} already public`);
-      else if (published) toast.success(`Published ${published} file${published === 1 ? "" : "s"}`);
-      else if (already) toast.success(`${already} file${already === 1 ? "" : "s"} already public`);
+        toast.success(`Published ${published} items; ${already} already public`);
+      else if (published) toast.success(`Published ${published} item${published === 1 ? "" : "s"}`);
+      else if (already) toast.success(`${already} item${already === 1 ? "" : "s"} already public`);
       close();
     } else {
       if (result.failure) setError(errorMessage(result.failure.error));
       if (published || already)
         toast.success(
-          `Published ${published} file${published === 1 ? "" : "s"}${already ? `; ${already} already public` : ""}`,
+          `Published ${published} item${published === 1 ? "" : "s"}${already ? `; ${already} already public` : ""}`,
         );
     }
   };
@@ -510,15 +536,15 @@ function PublishFilesDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-h-[85vh] grid-cols-1 overflow-x-hidden overflow-y-auto sm:max-w-lg!">
         <DialogHeader>
-          <DialogTitle>Publish files</DialogTitle>
+          <DialogTitle>Publish files & folders</DialogTitle>
           <DialogDescription>
-            Choose files from any workspace. Only explicitly selected files become available through
-            the public REST API.
+            Choose files or folders from any workspace. Shared folders expose all current and future
+            files and subfolders inside them through the read-only public REST API.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <Button
             type="button"
             variant="ghost"
@@ -556,28 +582,47 @@ function PublishFilesDialog({
             />
           </QueryNotice>
         ) : (
-          <div className="flex max-h-80 flex-col gap-1 overflow-y-auto rounded-lg border p-2">
+          <div className="flex max-h-80 min-w-0 flex-col gap-1 overflow-y-auto rounded-lg border p-2">
             <QueryNotice
               pending={catalog.isPending}
               error={catalog.error}
               retry={() => void catalog.refetch()}
             >
-              {directories.map((directory) => (
-                <Button
-                  key={directory.id}
-                  type="button"
-                  variant="ghost"
-                  className="w-full justify-start text-left"
-                  disabled={busy}
-                  onClick={() =>
-                    setStack((s) => [...s, { id: directory.id, name: directory.name }])
-                  }
-                >
-                  <Folder />
-                  <span className="min-w-0 flex-1 truncate">{directory.name}</span>
-                  <ChevronRight />
-                </Button>
-              ))}
+              {directories.map((directory) => {
+                const already = knownPublishedIds.has(directory.id);
+                const checked = already || selected.has(directory.id);
+                return (
+                  <div
+                    key={directory.id}
+                    className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-accent/50"
+                  >
+                    <input
+                      type="checkbox"
+                      className="size-4 shrink-0 accent-foreground"
+                      checked={checked}
+                      disabled={already || busy}
+                      aria-label={`Select folder ${directory.name}`}
+                      onChange={() => toggle(directory)}
+                    />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left"
+                      onClick={() =>
+                        setStack((s) => [...s, { id: directory.id, name: directory.name }])
+                      }
+                    >
+                      <Folder className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate text-sm">{directory.name}</span>
+                      {already && <Badge variant="secondary">Published</Badge>}
+                      {!already && selected.has(directory.id) && (
+                        <Check className="size-4 shrink-0 text-muted-foreground" />
+                      )}
+                      <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                    </button>
+                  </div>
+                );
+              })}
               {files.map((file) => {
                 const already = knownPublishedIds.has(file.id);
                 const checked = already || selected.has(file.id);

@@ -17,14 +17,15 @@ import { handleDav } from "../dav/handler.ts";
 import type { Resource } from "../dav/store.ts";
 
 type Ctx = Context<AppEnv>;
-type Resolved = { resource: Resource; access: DirectoryAccess };
+type ResourceWithShare = Resource & { publicShareId?: string | null };
+type Resolved = { resource: ResourceWithShare; access: DirectoryAccess };
 type Sort = "name" | "size" | "modifiedAt";
 const FILE_CATEGORIES = ["images", "videos", "documents", "other"] as const;
 type FileCategory = (typeof FILE_CATEGORIES)[number];
 function isFileCategory(value: string): value is FileCategory {
   return (FILE_CATEGORIES as readonly string[]).includes(value);
 }
-type PageRow = Resource & {
+type PageRow = ResourceWithShare & {
   sortValue: string | number;
   ownerName?: string | null;
   permission?: "read" | "write";
@@ -56,9 +57,12 @@ async function resolve(c: Ctx, id: string, write = false): Promise<Resolved | nu
   if (!found) return null;
   const guard = accessGuard(c, found, write);
   const fresh = await getRuntime(c)
-    .db.prepare("SELECT * FROM dav_resources WHERE id=? AND " + guard.sql)
+    .db.prepare(
+      "SELECT dav_resources.*,(SELECT ps.id FROM public_shares ps WHERE ps.resource_id=dav_resources.id) AS publicShareId FROM dav_resources WHERE id=? AND " +
+        guard.sql,
+    )
     .bind(id, ...guard.values)
-    .first<Resource>();
+    .first<ResourceWithShare>();
   return fresh ? { ...found, resource: fresh } : null;
 }
 async function denied(c: Ctx, id: string) {
@@ -71,7 +75,7 @@ async function ownerName(c: Ctx, owner: string) {
     .bind(owner)
     .first<string>("username");
 }
-function view(r: Resource, a: DirectoryAccess, name: string | null, admin: boolean) {
+function view(r: ResourceWithShare, a: DirectoryAccess, name: string | null, admin: boolean) {
   const root = r.id === a.rootId;
   return {
     id: r.id,
@@ -89,6 +93,7 @@ function view(r: Resource, a: DirectoryAccess, name: string | null, admin: boole
     createdAt: r.created_at,
     etag: '"' + r.version + '"',
     permission: a.permission,
+    ...(admin ? { publicShareId: r.publicShareId ?? null } : {}),
   };
 }
 function childPath(parent: Resource, name: unknown) {
@@ -284,7 +289,7 @@ resources.get("/resources", async (c) => {
     const guard = sessionCondition(c, admin);
     const { results } = await db
       .prepare(
-        `WITH visible AS (${visibleRootSql}), rows AS (SELECT r.*,v.permission,v.grantId,v.ownerName,COALESCE(v.ownerName,CASE WHEN r.path='/' THEN 'Shared root' ELSE substr(r.path,length(parent.path)+CASE WHEN parent.path='/' THEN 1 ELSE 2 END) END) AS nameKey FROM visible v JOIN dav_resources r ON r.id=v.rootId LEFT JOIN dav_resources parent ON parent.id=r.parent_id WHERE ${guard.sql}) SELECT *,${sortSelect(p.sort)} FROM rows` +
+        `WITH visible AS (${visibleRootSql}), rows AS (SELECT r.*,v.permission,v.grantId,v.ownerName,COALESCE(v.ownerName,CASE WHEN r.path='/' THEN 'Shared root' ELSE substr(r.path,length(parent.path)+CASE WHEN parent.path='/' THEN 1 ELSE 2 END) END) AS nameKey FROM visible v JOIN dav_resources r ON r.id=v.rootId LEFT JOIN dav_resources parent ON parent.id=r.parent_id WHERE ${guard.sql}) SELECT *,(SELECT ps.id FROM public_shares ps WHERE ps.resource_id=rows.id) AS publicShareId,${sortSelect(p.sort)} FROM rows` +
           ps.where +
           ps.order,
       )
@@ -326,7 +331,7 @@ resources.get("/resources", async (c) => {
     n = await ownerName(c, r.user_id);
   const { results } = await db
     .prepare(
-      `WITH rows AS (SELECT *,substr(path,CASE WHEN ?='/' THEN 2 ELSE length(?)+2 END) AS nameKey FROM dav_resources WHERE user_id=? AND parent_id=? AND ${guard.sql}) SELECT *,${sortSelect(p.sort)} FROM rows` +
+      `WITH rows AS (SELECT *,substr(path,CASE WHEN ?='/' THEN 2 ELSE length(?)+2 END) AS nameKey FROM dav_resources WHERE user_id=? AND parent_id=? AND ${guard.sql}) SELECT *,(SELECT ps.id FROM public_shares ps WHERE ps.resource_id=rows.id) AS publicShareId,${sortSelect(p.sort)} FROM rows` +
         ps.where +
         ps.order,
     )
@@ -430,7 +435,7 @@ resources.get("/resources/categories/:category", async (c) => {
         `,
     categoryRows AS (SELECT *,${sortSelect(p.sort)} FROM classified WHERE category=?),
     paged AS (SELECT * FROM categoryRows${ps.where}${ps.order})
-    SELECT a.authorized,p.* FROM authorization a LEFT JOIN paged p ON a.authorized=1
+    SELECT a.authorized,p.*,(SELECT ps.id FROM public_shares ps WHERE ps.resource_id=p.id) AS publicShareId FROM authorization a LEFT JOIN paged p ON a.authorized=1
     ORDER BY p.sortValue ${direction},p.id ${direction}`,
     )
     .bind(...rows.binds, category, ...ps.values, p.limit + 1)

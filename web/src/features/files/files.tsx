@@ -18,11 +18,13 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Globe,
   Image,
   Info,
   MoreHorizontal,
   Pencil,
   RefreshCw,
+  Share2,
   Trash2,
   Upload,
   X,
@@ -132,6 +134,7 @@ import {
 } from "./upload-progress";
 import { PreviewDialog } from "./preview/PreviewDialog";
 import { shouldIgnoreListSpaceShortcut } from "./preview/shortcuts";
+import { ShareDialog } from "@/features/public/share-dialog";
 import { cn } from "cn";
 const categories: { id: Category; label: string; icon: LucideIcon }[] = [
   { id: "images", label: "Images", icon: Image },
@@ -238,6 +241,7 @@ export function FilesPage() {
   const [replacement, setReplacement] = useState<{ resource: Resource; file: File | null } | null>(
     null,
   );
+  const [sharing, setSharing] = useState<Resource | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploadItems, setUploadItems] = useState<UploadItem[] | null>(null);
   const [replaceProgress, setReplaceProgress] = useState<{
@@ -304,7 +308,8 @@ export function FilesPage() {
       if (event.code !== "Space" && event.key !== " ") return;
       if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey)
         return;
-      if (preview || edit || deleting || relocate || replacement || uploadItems || busy) return;
+      if (preview || edit || deleting || relocate || replacement || sharing || uploadItems || busy)
+        return;
       if (!selectedRow || selectedRow.kind !== "file") return;
       if (shouldIgnoreListSpaceShortcut(event.target)) return;
       event.preventDefault();
@@ -315,7 +320,18 @@ export function FilesPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [busy, deleting, edit, openPreview, preview, relocate, replacement, selectedRow, uploadItems]);
+  }, [
+    busy,
+    deleting,
+    edit,
+    openPreview,
+    preview,
+    relocate,
+    replacement,
+    selectedRow,
+    sharing,
+    uploadItems,
+  ]);
   const detailQuery = useQuery({
     queryKey: [...resourceQueryKey(session.id), "detail", selectedRow?.id],
     queryFn: ({ signal }) => getFile(selectedRow!.id, signal),
@@ -366,6 +382,10 @@ export function FilesPage() {
     (r: Resource) => r.permission === "write" && r.parentId !== null,
     [],
   );
+  const canShare = useCallback(
+    (r: Resource) => session.capabilities.managePublic && r.parentId !== null,
+    [session.capabilities.managePublic],
+  );
   const actions = useCallback(
     (r: Resource): Action[] => [
       ...(r.kind === "directory"
@@ -375,6 +395,16 @@ export function FilesPage() {
         ? [{ label: "Open containing folder", icon: FolderOpen, run: () => go(r.parentId) }]
         : []),
       { label: "Details", icon: Info, run: () => setSelectedId(r.id) },
+      ...(canShare(r)
+        ? [
+            {
+              label: r.publicShareId ? "Public share" : "Share",
+              icon: r.publicShareId ? Globe : Share2,
+              disabled: busy,
+              run: () => setSharing(r),
+            },
+          ]
+        : []),
       ...(r.kind === "file"
         ? [
             {
@@ -438,7 +468,7 @@ export function FilesPage() {
         },
       },
     ],
-    [busy, category, go, openPreview, writable],
+    [busy, canShare, category, go, openPreview, writable],
   );
   const columns = useMemo<ColumnDef<Resource>[]>(
     () => [
@@ -496,7 +526,28 @@ export function FilesPage() {
         id: "actions",
         header: () => <span className="sr-only">Actions</span>,
         cell: ({ row }) => (
-          <div className="flex justify-end">
+          <div className="flex items-center justify-end gap-0.5">
+            {canShare(row.original) && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={
+                  row.original.publicShareId
+                    ? `Manage public share for ${row.original.name}`
+                    : `Share ${row.original.name}`
+                }
+                title={row.original.publicShareId ? "Manage public share" : "Share publicly"}
+                data-file-share={row.original.id}
+                disabled={busy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSharing(row.original);
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                {row.original.publicShareId ? <Globe className="text-primary" /> : <Share2 />}
+              </Button>
+            )}
             <ActionMenus
               actions={actions(row.original)}
               label={row.original.name}
@@ -506,7 +557,7 @@ export function FilesPage() {
         ),
       },
     ],
-    [category, actions],
+    [category, actions, busy, canShare],
   );
   const table = useReactTable({
     data: items,
@@ -1251,6 +1302,16 @@ export function FilesPage() {
           if (!busy) setUploadItems(null);
         }}
       />
+      {sharing && (
+        <ShareDialog
+          key={sharing.id}
+          resource={sharing}
+          onClose={() => setSharing(null)}
+          onChanged={() =>
+            void queryClient.invalidateQueries({ queryKey: ["session", session.id] })
+          }
+        />
+      )}
       {preview && (
         <PreviewDialog initialId={preview.id} files={preview.files} onClose={closePreview} />
       )}
@@ -1268,10 +1329,27 @@ function ResourceDetails({
 }) {
   const Icon = itemIcon(r);
   const shortcuts = wide
-    ? ["Preview", "Download", "Rename", "Open folder", "Open containing folder"]
+    ? [
+        "Preview",
+        "Download",
+        "Share",
+        "Public share",
+        "Rename",
+        "Open folder",
+        "Open containing folder",
+      ]
     : r.kind === "file"
       ? ["Preview", "Download"]
       : ["Open folder", "Rename"];
+  const metadataRows = [
+    ["Location", r.path],
+    ["Size", r.kind === "directory" ? "—" : formatBytes(r.size)],
+    ["Created", formatDate(r.createdAt)],
+    ["Modified", formatDate(r.modifiedAt)],
+    ...(r.publicShareId !== undefined
+      ? [["Public API", r.publicShareId ? "Published" : "Private"]]
+      : []),
+  ];
   return (
     <div className="flex flex-col gap-4 md:gap-5">
       <div className="flex items-center gap-3">
@@ -1289,12 +1367,7 @@ function ResourceDetails({
         </div>
       </div>
       <dl className="flex flex-col gap-3 text-sm tabular-nums max-md:border-y max-md:py-4 md:gap-4">
-        {[
-          ["Location", r.path],
-          ["Size", r.kind === "directory" ? "—" : formatBytes(r.size)],
-          ["Created", formatDate(r.createdAt)],
-          ["Modified", formatDate(r.modifiedAt)],
-        ].map(([key, value]) => (
+        {metadataRows.map(([key, value]) => (
           <div
             key={key}
             className="grid grid-cols-[5rem_minmax(0,1fr)] gap-3 max-md:items-baseline md:flex md:flex-col md:gap-1"

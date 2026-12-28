@@ -15,6 +15,11 @@ import { createTestEnv } from "./env.ts";
 import { applyMigrations } from "./migrations.ts";
 import { app } from "../src/index.ts";
 import { inspectArchive } from "../scripts/migrate/lib.ts";
+import {
+  validateMetadataDocument,
+  type ArchiveManifest,
+  type MetadataDocument,
+} from "../src/migration/format.ts";
 
 const PASSWORD = "migration-test-password-2026";
 const OTHER_PASSWORD = "target-admin-password-2026";
@@ -1911,4 +1916,94 @@ it("database freeze triggers fence in-flight mutations and Store.commit returns 
   } finally {
     db.close();
   }
+});
+
+it("validateMetadataDocument allows non-root folder shares and rejects root space shares", () => {
+  const now = "2026-12-28T00:00:00.000Z";
+  const manifest: ArchiveManifest = {
+    format: "davora-archive",
+    version: 1,
+    archiveId: "test-archive",
+    createdAt: now,
+    generator: { name: "test", version: "0.2.0", schemaVersion: 1 },
+    source: { label: "test" },
+    metadata: { file: "metadata.json", sha256: "0".repeat(64), bytes: 10 },
+    stats: {
+      users: 1,
+      resources: 2,
+      files: 0,
+      directories: 2,
+      totalBytes: 0,
+      changes: 0,
+      objectCount: 0,
+      objectBytes: 0,
+    },
+    objects: [],
+  };
+  const makeDoc = (resourceId: string): MetadataDocument => ({
+    format: "davora-metadata",
+    version: 1,
+    schemaVersion: 1,
+    exportedAt: now,
+    tables: {
+      users: [
+        {
+          id: "u-1",
+          username: "admin",
+          created_at: now,
+          disabled_at: null,
+          role: "admin",
+          password_hash: null,
+          auth_version: 0,
+          quota_bytes: null,
+        },
+      ],
+      credentials: [],
+      directory_grants: [],
+      dav_spaces: [{ user_id: "u-1", revision: 0 }],
+      dav_usage: [{ user_id: "u-1", used_bytes: 0, file_count: 0, quota_start_bytes: null }],
+      dav_resources: [
+        {
+          id: "root-1",
+          user_id: "u-1",
+          parent_id: null,
+          path: "/",
+          kind: "directory",
+          object_key: null,
+          size: 0,
+          content_type: null,
+          created_at: now,
+          modified_at: now,
+          version: "v-root",
+          properties: "[]",
+        },
+        {
+          id: "dir-1",
+          user_id: "u-1",
+          parent_id: "root-1",
+          path: "/docs",
+          kind: "directory",
+          object_key: null,
+          size: 0,
+          content_type: null,
+          created_at: now,
+          modified_at: now,
+          version: "v-dir",
+          properties: "[]",
+        },
+      ],
+      dav_uploads: [],
+      dav_locks: [],
+      dav_changes: [],
+      public_shares: [
+        { id: "share-1", resource_id: resourceId, created_by: "u-1", created_at: now },
+      ],
+      audit_events: [],
+      instance_setup: [{ id: 1, initialized_at: now, initial_admin_id: "u-1" }],
+    },
+  });
+  const ok = validateMetadataDocument(makeDoc("dir-1"), manifest);
+  assert.deepEqual(ok.errors, []);
+  const bad = validateMetadataDocument(makeDoc("root-1"), manifest);
+  assert.ok(bad.errors.some((e) => e.includes("non-root file or directory")));
 });

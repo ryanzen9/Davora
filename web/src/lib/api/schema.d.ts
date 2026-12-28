@@ -632,14 +632,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List files published through the public REST API
-         * @description List files published through the public REST API
+         * List files and folders published through the public REST API
+         * @description List files and folders published through the public REST API
          */
         get: operations["listAdminPublicFiles"];
         put?: never;
         /**
-         * Publish a file by stable resource ID
-         * @description Publish a file by stable resource ID
+         * Publish a non-root file or folder by stable resource ID
+         * @description Publish a non-root file or folder by stable resource ID
          */
         post: operations["publishPublicFile"];
         delete?: never;
@@ -659,8 +659,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Remove a file from the public REST API
-         * @description Remove a file from the public REST API
+         * Remove a file or folder from the public REST API
+         * @description Remove a file or folder from the public REST API
          */
         delete: operations["unpublishPublicFile"];
         options?: never;
@@ -676,8 +676,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List publicly published files and metadata
-         * @description List publicly published files and metadata
+         * List publicly published files and folders with metadata
+         * @description List publicly published files and folders with metadata
          */
         get: operations["listPublicFiles"];
         put?: never;
@@ -696,10 +696,50 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get public file metadata
-         * @description Get public file metadata
+         * Get public file or folder share metadata
+         * @description Get public file or folder share metadata
          */
         get: operations["getPublicFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/files/{id}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List children inside a published folder or subfolder
+         * @description Browse a published folder share without authentication. Pass path to list a nested subfolder relative to the shared root.
+         */
+        get: operations["listPublicFolderEntries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/files/{id}/item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get metadata for a file or subfolder inside a published folder
+         * @description Inspect a single entry inside a published folder share without authentication. Pass path relative to the shared root; defaults to '/'.
+         */
+        get: operations["getPublicFolderItem"];
         put?: never;
         post?: never;
         delete?: never;
@@ -716,8 +756,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Download public file content or requested byte range
-         * @description Download public file content or requested byte range
+         * Download public file content or a file inside a shared folder
+         * @description Download a published file directly, or pass path to download a file inside a published folder share. Supports byte ranges and conditional requests.
          */
         get: operations["downloadPublicFile"];
         put?: never;
@@ -1115,6 +1155,8 @@ export interface components {
             etag: string;
             /** @enum {string} */
             permission: "read" | "write";
+            /** @description Active public share ID for administrators; omitted for non-admin sessions. */
+            publicShareId?: string | null;
         };
         ResourceRoot: {
             id: string;
@@ -1214,7 +1256,7 @@ export interface components {
             id: string;
             name: string;
             /** @enum {string} */
-            kind: "file";
+            kind: "file" | "directory";
             size: number;
             contentType: string | null;
             createdAt: string;
@@ -1227,8 +1269,44 @@ export interface components {
             publishedAt: string;
             /** @description Relative metadata endpoint under the public REST API. */
             url: string;
-            /** @description Relative content endpoint under the public REST API. */
-            contentUrl: string;
+            /** @description Relative content endpoint under the public REST API for shared files. */
+            contentUrl: string | null;
+            /** @description Relative folder listing endpoint under the public REST API for shared folders. */
+            entriesUrl: string | null;
+        };
+        PublicEntry: {
+            name: string;
+            /** @description Path relative to the shared folder root. */
+            path: string;
+            /** @enum {string} */
+            kind: "file" | "directory";
+            size: number;
+            contentType: string | null;
+            createdAt: string;
+            modifiedAt: string;
+            /**
+             * @description Quoted opaque resource version.
+             * @example "opaque-version"
+             */
+            etag: string;
+            /** @description Relative metadata endpoint for this entry within the shared folder. */
+            url: string;
+            /** @description Relative content endpoint for file entries within the shared folder. */
+            contentUrl: string | null;
+            /** @description Relative listing endpoint for directory entries within the shared folder. */
+            entriesUrl: string | null;
+        };
+        PublicBreadcrumb: {
+            name: string;
+            path: string;
+            entriesUrl: string;
+        };
+        PublicDirectoryEntries: {
+            share: components["schemas"]["PublicFile"];
+            directory: components["schemas"]["PublicEntry"];
+            breadcrumbs: components["schemas"]["PublicBreadcrumb"][];
+            items: components["schemas"]["PublicEntry"][];
+            nextCursor: string | null;
         };
         AdminPublicFile: components["schemas"]["PublicFile"] & {
             resourceId: string;
@@ -2771,9 +2849,76 @@ export interface operations {
             503: components["responses"]["Error"];
         };
     };
+    listPublicFolderEntries: {
+        parameters: {
+            query?: {
+                /** @description Normalized path relative to the shared folder root. Defaults to '/'. */
+                path?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description Use nextCursor returned by previous page with unchanged filter/sort. */
+                cursor?: components["parameters"]["Cursor"];
+                sort?: "name" | "size" | "modifiedAt";
+                order?: "asc" | "desc";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Public folder entries page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicDirectoryEntries"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getPublicFolderItem: {
+        parameters: {
+            query?: {
+                /** @description Normalized path relative to the shared folder root. Defaults to '/'. */
+                path?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Public folder entry metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        share: components["schemas"]["PublicFile"];
+                        item: components["schemas"]["PublicEntry"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
     downloadPublicFile: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Required for folder shares: normalized relative path to a file inside the shared folder. */
+                path?: string;
+            };
             header?: {
                 Range?: string;
                 "If-None-Match"?: string;
@@ -2834,7 +2979,10 @@ export interface operations {
     };
     headPublicFileContent: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Required for folder shares: normalized relative path to a file inside the shared folder. */
+                path?: string;
+            };
             header?: {
                 Range?: string;
                 "If-None-Match"?: string;
@@ -2868,6 +3016,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["Error"];
             404: components["responses"]["Error"];
             416: components["responses"]["Error"];
             503: components["responses"]["Error"];
