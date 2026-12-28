@@ -77,7 +77,7 @@ For reproducible deployments, use the digest-pinned Compose files attached to th
 - Create separate user spaces, set storage quotas and grant read-only or read/write access to specific folders.
 - Issue a separate password per device and revoke it without changing your web password.
 - Keep files and metadata in your own Cloudflare account. Review service health and audit events.
-- Publish selected files from the admin **Public** menu to read-only REST endpoints for metadata and content without sign-in, and revoke access at any time.
+- Publish selected files or non-root folders from the admin **Public** menu or directly from the **Files** row actions to read-only REST endpoints (folders support browsing nested subfolders and downloading contained files without sign-in), and revoke access at any time.
 
 ## First steps
 

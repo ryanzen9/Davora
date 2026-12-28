@@ -7,9 +7,11 @@ import {
   collectPublishedResourceIds,
   fileTypeLabel,
   publicFilesQueryKey,
+  publicShareEndpoints,
   publishPublicFileBatch,
 } from "./public-files-api";
 import { PublishedFilesTable } from "./public-files";
+import { buildShareLinkFields } from "./share-dialog";
 
 const published: AdminPublicFile = {
   id: "share-1",
@@ -24,9 +26,30 @@ const published: AdminPublicFile = {
   publishedAt: "2026-12-26T09:00:00.000Z",
   url: "/api/v1/public/files/share-1",
   contentUrl: "/api/v1/public/files/share-1/content",
+  entriesUrl: null,
   ownerId: "user-1",
   ownerUsername: "alice",
   path: "/alice/docs/guide.pdf",
+  publishedBy: "admin",
+};
+
+const publishedFolder: AdminPublicFile = {
+  id: "share-folder-1",
+  resourceId: "resource-dir-1",
+  name: "docs.v1",
+  kind: "directory",
+  size: 0,
+  contentType: null,
+  createdAt: "2026-12-26T08:00:00.000Z",
+  modifiedAt: "2026-12-26T08:30:00.000Z",
+  etag: '"version-dir-1"',
+  publishedAt: "2026-12-26T09:05:00.000Z",
+  url: "/api/v1/public/files/share-folder-1",
+  contentUrl: null,
+  entriesUrl: "/api/v1/public/files/share-folder-1/entries",
+  ownerId: "user-1",
+  ownerUsername: "alice",
+  path: "/alice/docs.v1",
   publishedBy: "admin",
 };
 
@@ -35,18 +58,39 @@ describe("public file API helpers", () => {
     expect(absolutePublicUrl(published.url, "https://files.example.org")).toBe(
       "https://files.example.org/api/v1/public/files/share-1",
     );
-    expect(absolutePublicUrl(published.contentUrl, "https://files.example.org")).toBe(
+    expect(absolutePublicUrl(published.contentUrl!, "https://files.example.org")).toBe(
       "https://files.example.org/api/v1/public/files/share-1/content",
     );
+    expect(publicShareEndpoints("id/with space", "file")).toEqual({
+      url: "/api/v1/public/files/id%2Fwith%20space",
+      contentUrl: "/api/v1/public/files/id%2Fwith%20space/content",
+      entriesUrl: null,
+    });
+    expect(publicShareEndpoints("dir-1", "directory")).toEqual({
+      url: "/api/v1/public/files/dir-1",
+      contentUrl: null,
+      entriesUrl: "/api/v1/public/files/dir-1/entries",
+    });
   });
   test("derives compact type labels and session-scoped query keys", () => {
     expect(fileTypeLabel(published)).toBe("PDF");
-    expect(fileTypeLabel({ name: "notes", contentType: "text/plain; charset=utf-8" })).toBe(
-      "text/plain",
-    );
-    expect(fileTypeLabel({ name: "archive", contentType: null })).toBe("File");
+    expect(fileTypeLabel(publishedFolder)).toBe("Folder");
+    expect(
+      fileTypeLabel({ name: "notes", kind: "file", contentType: "text/plain; charset=utf-8" }),
+    ).toBe("text/plain");
+    expect(fileTypeLabel({ name: "archive", kind: "file", contentType: null })).toBe("File");
     expect(publicFilesQueryKey("a")).toEqual(["session", "a", "admin", "public-files"]);
     expect(publicFilesQueryKey("a")).not.toEqual(publicFilesQueryKey("b"));
+  });
+  test("builds share dialog link fields for files and folders", () => {
+    expect(buildShareLinkFields("guide.pdf", "file", "s-1").map((f) => [f.label, f.path])).toEqual([
+      ["Content URL", "/api/v1/public/files/s-1/content"],
+      ["Metadata URL", "/api/v1/public/files/s-1"],
+    ]);
+    expect(buildShareLinkFields("docs", "directory", "s-2").map((f) => [f.label, f.path])).toEqual([
+      ["Folder entries URL", "/api/v1/public/files/s-2/entries"],
+      ["Metadata URL", "/api/v1/public/files/s-2"],
+    ]);
   });
   test("collects every published page so later pages are not treated as unpublished", async () => {
     const seen: (string | undefined)[] = [];
@@ -82,9 +126,13 @@ describe("public file API helpers", () => {
 });
 
 describe("published files table", () => {
-  test("renders metadata, public endpoints and safe action controls", () => {
+  test("renders file and folder metadata, public endpoints and safe action controls", () => {
     const markup = renderToStaticMarkup(
-      <PublishedFilesTable files={[published]} onCopy={() => {}} onUnpublish={() => {}} />,
+      <PublishedFilesTable
+        files={[published, publishedFolder]}
+        onCopy={() => {}}
+        onUnpublish={() => {}}
+      />,
     );
     expect(markup).toContain("guide.pdf");
     expect(markup).toContain("/alice/docs/guide.pdf");
@@ -98,6 +146,15 @@ describe("published files table", () => {
       /aria-label="Copy content URL for guide\.pdf"[^>]*>\s*<svg[^>]*\blucide-copy\b/,
     );
     expect(markup).toContain('aria-label="Unpublish guide.pdf"');
+    expect(markup).toContain("docs.v1");
+    expect(markup).toContain("Folder");
+    expect(markup).toContain("/api/v1/public/files/share-folder-1/entries");
+    expect(markup).toContain('href="/api/v1/public/files/share-folder-1/entries"');
+    expect(markup).toContain('aria-label="Open folder entries for docs.v1 (opens in a new tab)"');
+    expect(markup).toContain('aria-label="Copy folder entries URL for docs.v1"');
+    expect(markup).toContain('aria-label="Copy metadata URL for docs.v1"');
+    expect(markup).toContain('aria-label="Unpublish docs.v1"');
+    expect(markup).toContain("—");
     expect(markup).not.toContain("javascript:");
   });
 });

@@ -2749,8 +2749,8 @@
       "get": {
         "operationId": "listAdminPublicFiles",
         "tags": ["Public"],
-        "summary": "List files published through the public REST API",
-        "description": "List files published through the public REST API",
+        "summary": "List files and folders published through the public REST API",
+        "description": "List files and folders published through the public REST API",
         "security": [
           {
             "sessionCookie": []
@@ -2805,8 +2805,8 @@
       "post": {
         "operationId": "publishPublicFile",
         "tags": ["Public"],
-        "summary": "Publish a file by stable resource ID",
-        "description": "Publish a file by stable resource ID",
+        "summary": "Publish a non-root file or folder by stable resource ID",
+        "description": "Publish a non-root file or folder by stable resource ID",
         "security": [
           {
             "sessionCookie": []
@@ -2870,8 +2870,8 @@
       "delete": {
         "operationId": "unpublishPublicFile",
         "tags": ["Public"],
-        "summary": "Remove a file from the public REST API",
-        "description": "Remove a file from the public REST API",
+        "summary": "Remove a file or folder from the public REST API",
+        "description": "Remove a file or folder from the public REST API",
         "security": [
           {
             "sessionCookie": []
@@ -2922,8 +2922,8 @@
       "get": {
         "operationId": "listPublicFiles",
         "tags": ["Public"],
-        "summary": "List publicly published files and metadata",
-        "description": "List publicly published files and metadata",
+        "summary": "List publicly published files and folders with metadata",
+        "description": "List publicly published files and folders with metadata",
         "security": [],
         "x-required-role": "public",
         "responses": {
@@ -2970,8 +2970,8 @@
       "get": {
         "operationId": "getPublicFile",
         "tags": ["Public"],
-        "summary": "Get public file metadata",
-        "description": "Get public file metadata",
+        "summary": "Get public file or folder share metadata",
+        "description": "Get public file or folder share metadata",
         "security": [],
         "x-required-role": "public",
         "responses": {
@@ -3012,12 +3012,153 @@
         ]
       }
     },
+    "/public/files/{id}/entries": {
+      "get": {
+        "operationId": "listPublicFolderEntries",
+        "tags": ["Public"],
+        "summary": "List children inside a published folder or subfolder",
+        "description": "Browse a published folder share without authentication. Pass path to list a nested subfolder relative to the shared root.",
+        "security": [],
+        "x-required-role": "public",
+        "responses": {
+          "200": {
+            "description": "Public folder entries page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicDirectoryEntries"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "description": "Normalized path relative to the shared folder root. Defaults to '/'.",
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["name", "size", "modifiedAt"],
+              "default": "name"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["asc", "desc"],
+              "default": "asc"
+            }
+          }
+        ]
+      }
+    },
+    "/public/files/{id}/item": {
+      "get": {
+        "operationId": "getPublicFolderItem",
+        "tags": ["Public"],
+        "summary": "Get metadata for a file or subfolder inside a published folder",
+        "description": "Inspect a single entry inside a published folder share without authentication. Pass path relative to the shared root; defaults to '/'.",
+        "security": [],
+        "x-required-role": "public",
+        "responses": {
+          "200": {
+            "description": "Public folder entry metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "share": {
+                      "$ref": "#/components/schemas/PublicFile"
+                    },
+                    "item": {
+                      "$ref": "#/components/schemas/PublicEntry"
+                    }
+                  },
+                  "required": ["share", "item"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "description": "Normalized path relative to the shared folder root. Defaults to '/'.",
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          }
+        ]
+      }
+    },
     "/public/files/{id}/content": {
       "get": {
         "operationId": "downloadPublicFile",
         "tags": ["Public"],
-        "summary": "Download public file content or requested byte range",
-        "description": "Download public file content or requested byte range",
+        "summary": "Download public file content or a file inside a shared folder",
+        "description": "Download a published file directly, or pass path to download a file inside a published folder share. Supports byte ranges and conditional requests.",
         "security": [],
         "x-required-role": "public",
         "responses": {
@@ -3149,6 +3290,16 @@
             }
           },
           {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "description": "Required for folder shares: normalized relative path to a file inside the shared folder.",
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          {
             "name": "Range",
             "in": "header",
             "schema": {
@@ -3194,6 +3345,16 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "description": "Required for folder shares: normalized relative path to a file inside the shared folder.",
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
             }
           },
           {
@@ -3264,6 +3425,9 @@
           },
           "304": {
             "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
           },
           "404": {
             "$ref": "#/components/responses/Error"
@@ -4668,6 +4832,10 @@
           "permission": {
             "type": "string",
             "enum": ["read", "write"]
+          },
+          "publicShareId": {
+            "type": ["string", "null"],
+            "description": "Active public share ID for administrators; omitted for non-admin sessions."
           }
         },
         "required": [
@@ -5013,7 +5181,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["file"]
+            "enum": ["file", "directory"]
           },
           "size": {
             "type": "integer",
@@ -5041,8 +5209,12 @@
             "description": "Relative metadata endpoint under the public REST API."
           },
           "contentUrl": {
-            "type": "string",
-            "description": "Relative content endpoint under the public REST API."
+            "type": ["string", "null"],
+            "description": "Relative content endpoint under the public REST API for shared files."
+          },
+          "entriesUrl": {
+            "type": ["string", "null"],
+            "description": "Relative folder listing endpoint under the public REST API for shared folders."
           }
         },
         "required": [
@@ -5056,8 +5228,110 @@
           "etag",
           "publishedAt",
           "url",
-          "contentUrl"
+          "contentUrl",
+          "entriesUrl"
         ]
+      },
+      "PublicEntry": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path relative to the shared folder root."
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["file", "directory"]
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "contentType": {
+            "type": ["string", "null"]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "modifiedAt": {
+            "type": "string"
+          },
+          "etag": {
+            "type": "string",
+            "description": "Quoted opaque resource version.",
+            "examples": ["\"opaque-version\""]
+          },
+          "url": {
+            "type": "string",
+            "description": "Relative metadata endpoint for this entry within the shared folder."
+          },
+          "contentUrl": {
+            "type": ["string", "null"],
+            "description": "Relative content endpoint for file entries within the shared folder."
+          },
+          "entriesUrl": {
+            "type": ["string", "null"],
+            "description": "Relative listing endpoint for directory entries within the shared folder."
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "kind",
+          "size",
+          "contentType",
+          "createdAt",
+          "modifiedAt",
+          "etag",
+          "url",
+          "contentUrl",
+          "entriesUrl"
+        ]
+      },
+      "PublicBreadcrumb": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "entriesUrl": {
+            "type": "string"
+          }
+        },
+        "required": ["name", "path", "entriesUrl"]
+      },
+      "PublicDirectoryEntries": {
+        "type": "object",
+        "properties": {
+          "share": {
+            "$ref": "#/components/schemas/PublicFile"
+          },
+          "directory": {
+            "$ref": "#/components/schemas/PublicEntry"
+          },
+          "breadcrumbs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicBreadcrumb"
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicEntry"
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["share", "directory", "breadcrumbs", "items", "nextCursor"]
       },
       "AdminPublicFile": {
         "allOf": [

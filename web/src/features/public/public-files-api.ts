@@ -92,7 +92,19 @@ export function absolutePublicUrl(path: string, origin: string): string {
   return new URL(path, origin).href;
 }
 
-export function fileTypeLabel(file: Pick<AdminPublicFile, "name" | "contentType">): string {
+export function publicShareEndpoints(shareId: string, kind: "file" | "directory") {
+  const url = `/api/v1/public/files/${encodeURIComponent(shareId)}`;
+  return {
+    url,
+    contentUrl: kind === "file" ? `${url}/content` : null,
+    entriesUrl: kind === "directory" ? `${url}/entries` : null,
+  };
+}
+
+export function fileTypeLabel(
+  file: Pick<AdminPublicFile, "name" | "kind" | "contentType">,
+): string {
+  if (file.kind === "directory") return "Folder";
   const leaf = file.name.split("/").at(-1) ?? file.name;
   const extension = leaf.includes(".") ? leaf.split(".").pop() : null;
   return extension ? extension.toUpperCase() : (file.contentType?.split(";")[0] ?? "File");

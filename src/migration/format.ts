@@ -566,7 +566,12 @@ export function validateMetadataDocument(
       fail(`${p} has an invalid or duplicate id`);
     else publicIds.add(row.id);
     const resource = isString(row.resource_id) ? resources.get(row.resource_id) : undefined;
-    if (!resource || resource.kind !== "file") fail(`${p} must reference a file resource`);
+    if (
+      !resource ||
+      (resource.kind !== "file" && resource.kind !== "directory") ||
+      resource.path === "/"
+    )
+      fail(`${p} must reference a non-root file or directory resource`);
     if (sharedResources.has(String(row.resource_id))) fail(`${p} duplicates a resource share`);
     sharedResources.add(String(row.resource_id));
     if (!isString(row.created_by) || !users.has(row.created_by))

@@ -13,3 +13,6 @@ export type Category = components["schemas"]["FileCategory"];
 export type Sort = "name" | "size" | "modifiedAt";
 export type PublicFile = components["schemas"]["PublicFile"];
 export type AdminPublicFile = components["schemas"]["AdminPublicFile"];
+export type PublicEntry = components["schemas"]["PublicEntry"];
+export type PublicBreadcrumb = components["schemas"]["PublicBreadcrumb"];
+export type PublicDirectoryEntries = components["schemas"]["PublicDirectoryEntries"];
