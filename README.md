@@ -16,6 +16,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-242424" alt="MIT License" /></a>
 </p>
 
+![达坞 Davora 文件管理界面，展示示例目录、文件和分类卡片](docs/assets/files.png)
+
 ## 选择部署方式
 
 | 模式               | 适用场景                  | 数据位置                              |
@@ -24,7 +26,13 @@
 | workerd（Beta）    | 在自己的服务器运行 Worker | 独立卷中的本地 D1 和 R2               |
 | Cloudflare Workers | 无需维护服务器            | 你的 Cloudflare 账户中的 D1 和私有 R2 |
 
-**发布状态**　以下快捷命令需要[正式版](https://github.com/ryanzen9/Davora/releases/latest)提供 `install.sh` 和公开的 GHCR 镜像。首版发布前，可从源码根目录执行 `docker compose up -d`。
+### Cloudflare Workers
+
+参考[部署指南](docs/deployment.md)配置构建命令和 D1 迁移。确认配置后使用下方按钮部署。
+
+<p align="center">
+  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" /></a>
+</p>
 
 ### Standalone · Linux 原生运行
 
@@ -62,17 +70,7 @@ docker run -d --pull=always --name davora-workerd --init --restart unless-stoppe
 
 需要锁定版本时，使用发布页附带的 Compose 文件，镜像已按摘要固定。也可从源码目录执行 `docker compose up -d` 或 `docker compose -f compose.workerd.yml up -d`。自有证书、反向代理、备份与升级见 [Compose 指南](docs/compose.md)。
 
-### Cloudflare Workers
-
-先启用 R2、限制首次访问，再按[部署指南](docs/deployment.md)配置构建命令和 D1 迁移。确认配置后使用下方按钮部署。
-
-<p align="center">
-  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" /></a>
-</p>
-
-![达坞 Davora 文件管理界面，展示示例目录、文件和分类卡片](docs/assets/files.png)
-
-## 一个空间，两种访问方式
+## 功能
 
 - 在浏览器中上传、下载、整理文件，按类型浏览所有获授权的目录。
 - 用 Finder 等 WebDAV 客户端直接访问同一批文件。其他设备刷新后可看到已提交的更改。
@@ -89,12 +87,6 @@ docker run -d --pull=always --name davora-workerd --init --restart unless-stoppe
 
 带 Content-Length 的上传在运行时支持流式写入时会流式写入 R2，大小受 Cloudflare 请求体上限约束（Free/Pro 100 MB、Business 200 MB、Enterprise 最高 5 GB）；无 Content-Length 或运行时不支持流式写入时采用有界缓冲，上限 64 MiB。支持在线读写，不提供实时推送或离线同步。查看[客户端与故障排查](docs/usage.md)及[协议限制](docs/architecture.md)。
 
-## 名称由来
-
-**达坞 Davora**（英文 `/dəˈvɔːrə/`，中文 `dá wù`）由 `DAV`（WebDAV）与表示空间、领域的后缀 `-ora` 组合而成。中文名「达坞」取音意双关：「达」呼应 `DAV` 读音与 Web / WebDAV 双端直达，「坞」喻指私密停泊与随时挂载的文件港湾。
-
 ## 项目资料
-
-React + Vite 提供网页界面，Hono 运行在 Cloudflare Workers 上，D1 保存目录与权限，私有 R2 存放文件内容。
 
 [部署与升级](docs/deployment.md) · [本地开发](docs/development.md) · [变更日志](CHANGELOG.md) · [OpenAPI](docs/openapi.json) · [贡献指南](CONTRIBUTING.md) · [报告问题](https://github.com/ryanzen9/Davora/issues) · [安全报告](SECURITY.md) · [MIT 许可](LICENSE)

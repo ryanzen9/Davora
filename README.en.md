@@ -16,6 +16,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-242424" alt="MIT License" /></a>
 </p>
 
+![Davora (达坞) file manager showing sample folders, files and category cards](docs/assets/files.png)
+
 ## Choose a deployment
 
 | Mode                     | Best for                              | Storage                                      |
@@ -24,7 +26,13 @@
 | workerd (Beta)           | Running the Worker on your own server | Local D1 and R2 in an isolated volume        |
 | Cloudflare Workers       | Managed hosting without a server      | D1 and private R2 in your Cloudflare account |
 
-**Release availability** — The commands below require a [stable release](https://github.com/ryanzen9/Davora/releases/latest) with `install.sh` and public GHCR images. Until then, run `docker compose up -d` from the source directory.
+### Cloudflare Workers
+
+Follow the [deployment guide](docs/deployment.en.md) to configure the build command and D1 migrations. Once configured, deploy with the button below.
+
+<p align="center">
+  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" /></a>
+</p>
 
 ### Standalone · Linux without Docker
 
@@ -62,17 +70,7 @@ Open https://localhost:8787 (8788 for workerd). Check the self-signed certificat
 
 For reproducible deployments, use the digest-pinned Compose files attached to the release. From source, run `docker compose up -d` or `docker compose -f compose.workerd.yml up -d`. See the [Compose guide](docs/compose.md) for custom TLS, proxies, backups and upgrades.
 
-### Cloudflare Workers
-
-Enable R2, restrict initial access and follow the [deployment guide](docs/deployment.en.md) to configure the build command and D1 migrations before using the button.
-
-<p align="center">
-  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/ryanzen9/Davora"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" /></a>
-</p>
-
-![Davora (达坞) file manager showing sample folders, files and category cards](docs/assets/files.png)
-
-## One workspace, two ways to connect
+## Features
 
 - Upload, download and organize files in a browser. Browse categories across authorized folders.
 - Open the same files in Finder or another WebDAV client. Refresh to see changes committed on other devices.
@@ -89,12 +87,6 @@ Enable R2, restrict initial access and follow the [deployment guide](docs/deploy
 
 Use **Users → Access** to grant a folder and **Revoke** to disconnect a lost device. If sign-in fails, check the exact folder URL, device password and Access policy. Refresh or remount to clear cached listings. Uploads with a positive Content-Length stream to R2 when the runtime supports streaming and are subject to the Cloudflare request-body limit (100 MB on Free/Pro, 200 MB on Business, up to 5 GB on Enterprise); buffered uploads without Content-Length or without streaming support are limited to 64 MiB. There is no push refresh or offline sync. See [troubleshooting](docs/usage.md) and [protocol limits](docs/architecture.md) in Chinese.
 
-## Name & etymology
-
-**Davora** (`/dəˈvɔːrə/`, Chinese: **达坞**, _dá wù_) combines `DAV` (WebDAV) with `-ora`, a suffix evoking space and domain. Its Chinese name **达坞** echoes the sound and pairs **达** (direct access across web and WebDAV) with **坞** (a private dock and harbor for your files).
-
 ## Project resources
-
-React and Vite serve the UI. Hono runs on Cloudflare Workers. D1 stores directory and permission data, and private R2 holds file contents.
 
 [Deployment and upgrades](docs/deployment.en.md) · [Local development (中文)](docs/development.md) · [Changelog](CHANGELOG.md) · [OpenAPI](docs/openapi.json) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/ryanzen9/Davora/issues) · [Security](SECURITY.md) · [MIT license](LICENSE)
