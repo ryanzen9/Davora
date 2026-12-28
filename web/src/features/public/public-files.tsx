@@ -536,7 +536,7 @@ function PublishFilesDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-h-[85vh] grid-cols-1 overflow-x-hidden overflow-y-auto sm:max-w-lg!">
         <DialogHeader>
           <DialogTitle>Publish files & folders</DialogTitle>
           <DialogDescription>
@@ -544,7 +544,7 @@ function PublishFilesDialog({
             files and subfolders inside them through the read-only public REST API.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <Button
             type="button"
             variant="ghost"
@@ -582,7 +582,7 @@ function PublishFilesDialog({
             />
           </QueryNotice>
         ) : (
-          <div className="flex max-h-80 flex-col gap-1 overflow-y-auto rounded-lg border p-2">
+          <div className="flex max-h-80 min-w-0 flex-col gap-1 overflow-y-auto rounded-lg border p-2">
             <QueryNotice
               pending={catalog.isPending}
               error={catalog.error}

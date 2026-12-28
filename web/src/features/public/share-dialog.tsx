@@ -152,7 +152,7 @@ export function ShareDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent className="max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-h-[85vh] grid-cols-1 overflow-x-hidden overflow-y-auto sm:max-w-lg!">
         <DialogHeader>
           <div className="flex flex-wrap items-center gap-2 pr-6">
             <DialogTitle>{shareId ? "Public share" : "Share publicly"}</DialogTitle>
@@ -173,7 +173,7 @@ export function ShareDialog({
                 : "Expose this file through the read-only public REST API without requiring an account session."}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex items-center gap-3 rounded-lg border bg-muted/40 p-3">
+        <div className="flex min-w-0 items-center gap-3 rounded-lg border bg-muted/40 p-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted">
             <Icon className="size-4" />
           </span>
@@ -187,29 +187,30 @@ export function ShareDialog({
           </div>
         </div>
         {shareId && (
-          <div className="flex flex-col gap-3">
+          <div className="flex min-w-0 flex-col gap-3">
             {fields.map((field) => {
               const fullUrl = absolutePublicUrl(field.path, origin);
               return (
-                <div key={field.key} className="flex flex-col gap-1.5">
+                <div key={field.key} className="flex min-w-0 flex-col gap-1.5">
                   <label
                     htmlFor={`public-share-${field.key}`}
                     className="text-xs font-medium text-muted-foreground"
                   >
                     {field.label}
                   </label>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <Input
                       id={`public-share-${field.key}`}
                       readOnly
                       value={fullUrl}
-                      className="font-mono text-xs"
+                      className="min-w-0 flex-1 font-mono text-xs! md:text-xs!"
                       onFocus={(event) => event.currentTarget.select()}
                     />
                     <Button
                       type="button"
                       variant="outline"
                       size="icon"
+                      className="shrink-0"
                       title={`Copy ${field.label}`}
                       aria-label={`Copy ${field.label} for ${resource.name}`}
                       onClick={() => void copy(field.path, field.label)}
@@ -220,6 +221,7 @@ export function ShareDialog({
                       type="button"
                       variant="outline"
                       size="icon"
+                      className="shrink-0"
                       asChild
                       title={`Open ${field.label}`}
                     >
@@ -237,7 +239,7 @@ export function ShareDialog({
               );
             })}
             {isFolder && (
-              <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+              <div className="min-w-0 rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
                 <p className="font-medium text-foreground">Query parameters</p>
                 <p className="mt-1 font-mono break-all">
                   {`?path=/subfolder`}
