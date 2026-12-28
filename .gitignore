@@ -3,6 +3,7 @@ dist/
 coverage/
 /data/
 .cloudflare/
+.wrangler/
 .dev.vars*
 .env*
 !.env.example
