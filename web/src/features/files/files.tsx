@@ -83,7 +83,7 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
-import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel, FieldDescription, FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -130,6 +130,7 @@ import {
   createUploadItems,
   progressPercent,
   skipWaitingUploads,
+  stripFileNamePrefix,
   type UploadItem,
 } from "./upload-progress";
 import { PreviewDialog } from "./preview/PreviewDialog";
@@ -1064,7 +1065,9 @@ export function FilesPage() {
                   disabled={busy}
                   onChange={(e) => setName(e.target.value)}
                 />
-                {error && <FieldDescription role="alert">{error}</FieldDescription>}
+                {error && (
+                  <FieldError className="min-w-0 [overflow-wrap:anywhere]">{error}</FieldError>
+                )}
               </Field>
             </FieldGroup>
             <DialogFooter>
@@ -1091,12 +1094,12 @@ export function FilesPage() {
               This permanently removes the item and any descendants. It cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {error && (
+            <p role="alert" className="min-w-0 text-sm text-destructive [overflow-wrap:anywhere]">
+              {error}
+            </p>
+          )}
           <AlertDialogFooter>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
@@ -1177,11 +1180,13 @@ export function FilesPage() {
                 disabled={busy}
               />
               {destination && (
-                <FieldDescription>
+                <FieldDescription className="min-w-0 [overflow-wrap:anywhere]">
                   Selected: {destination.path} ({destination.name})
                 </FieldDescription>
               )}
-              {error && <FieldDescription role="alert">{error}</FieldDescription>}
+              {error && (
+                <FieldError className="min-w-0 [overflow-wrap:anywhere]">{error}</FieldError>
+              )}
             </Field>
             <DialogFooter>
               <Button
@@ -1277,7 +1282,11 @@ export function FilesPage() {
                   />
                 </div>
               )}
-              {error && <FieldDescription role="alert">{error}</FieldDescription>}
+              {error && (
+                <FieldError className="min-w-0 [overflow-wrap:anywhere]">
+                  {stripFileNamePrefix(error, replacement?.resource.name)}
+                </FieldError>
+              )}
             </Field>
             <DialogFooter>
               <Button

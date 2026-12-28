@@ -6,6 +6,8 @@ import {
   createUploadItems,
   progressPercent,
   skipWaitingUploads,
+  stripFileNamePrefix,
+  uploadItemErrorMessage,
   uploadItemPercent,
   uploadOverallPercent,
   uploadStatusLabel,
@@ -162,5 +164,93 @@ describe("upload progress state", () => {
       total: 0,
     });
     expect(uploadOverallPercent(items)).toBe(100);
+  });
+  test("strips redundant filename prefixes from inline error messages", () => {
+    const longName = "修复积分订单未记录订单金额_261228142715.xlsx";
+    const reason = "A file with this name already exists. Rename it or use Replace file.";
+    expect(stripFileNamePrefix(`${longName}: ${reason}`, longName)).toBe(reason);
+    expect(stripFileNamePrefix(reason, longName)).toBe(reason);
+    expect(stripFileNamePrefix(`${longName}:   `, longName)).toBe(`${longName}:   `);
+    expect(stripFileNamePrefix(`${longName}: ${reason}`)).toBe(`${longName}: ${reason}`);
+
+    const file = new File([new Uint8Array(1024)], longName);
+    let items = createUploadItems([file]);
+    expect(uploadItemErrorMessage(items[0]!)).toBeUndefined();
+    items = applyUploadProgress(items, {
+      index: 0,
+      file,
+      phase: "error",
+      loaded: 1024,
+      total: 1024,
+      message: `${longName}: ${reason}`,
+    });
+    expect(uploadItemErrorMessage(items[0]!)).toBe(reason);
+  });
+  test("renders failed long-filename uploads without duplicating prefix or redundant byte ratio", () => {
+    const longName = "修复积分订单未记录订单金额_261228142715.xlsx";
+    const reason = "A file with this name already exists. Rename it or use Replace file.";
+    const fullBytes = 166810;
+    const file = new File([new Uint8Array(fullBytes)], longName);
+    let items = createUploadItems([file]);
+    items = applyUploadProgress(items, {
+      index: 0,
+      file,
+      phase: "error",
+      loaded: fullBytes,
+      total: fullBytes,
+      message: `${longName}: ${reason}`,
+    });
+    const html = renderToStaticMarkup(<UploadProgressContent items={items} />);
+    expect(html).toContain(`title="${longName}"`);
+    expect(html).toContain("truncate");
+    expect(html).toContain("min-w-0");
+    expect(html).toContain(`role="alert"`);
+    expect(html).toContain(reason);
+    expect(html).not.toContain(`${longName}: ${reason}`);
+    expect(html).toContain("bg-destructive");
+    expect(html).toContain("162.9 KiB");
+    expect(html).not.toContain("162.9 KiB / 162.9 KiB");
+
+    const partial = applyUploadProgress(createUploadItems([file]), {
+      index: 0,
+      file,
+      phase: "error",
+      loaded: 1024,
+      total: fullBytes,
+      message: `${longName}: Upload interrupted.`,
+    });
+    const partialHtml = renderToStaticMarkup(<UploadProgressContent items={partial} />);
+    expect(partialHtml).toContain("1 KiB / 162.9 KiB");
+  });
+  test("marks overall progress bar destructive when all uploads fail", () => {
+    const files = [
+      new File([new Uint8Array(10)], "a.bin"),
+      new File([new Uint8Array(10)], "b.bin"),
+    ];
+    let items = createUploadItems(files);
+    items = applyUploadProgress(items, {
+      index: 0,
+      file: files[0]!,
+      phase: "error",
+      loaded: 10,
+      total: 10,
+      message: "a.bin: Failed",
+    });
+    items = applyUploadProgress(items, {
+      index: 1,
+      file: files[1]!,
+      phase: "error",
+      loaded: 0,
+      total: 10,
+      message: "b.bin: Failed",
+    });
+    const html = renderToStaticMarkup(<UploadProgressContent items={items} />);
+    const overallIndex = html.indexOf('aria-label="Overall upload progress"');
+    expect(overallIndex).toBeGreaterThan(-1);
+    const overallTag = html.slice(
+      html.lastIndexOf("<div", overallIndex),
+      html.indexOf(">", overallIndex) + 1,
+    );
+    expect(overallTag).toContain("bg-destructive");
   });
 });

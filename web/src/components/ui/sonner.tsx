@@ -37,6 +37,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: "cn-toast",
+          title: "[overflow-wrap:anywhere]",
+          description: "[overflow-wrap:anywhere]",
         },
       }}
       {...props}
