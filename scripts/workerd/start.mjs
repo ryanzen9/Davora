@@ -61,7 +61,7 @@ async function migrate() {
   await cp(new URL("./migrate.mjs", import.meta.url), join(bundle, "index.js"));
   // A separate invocation with no HTTP listener, using the service's exact bindings and volume.
   if (stopping) return;
-  child = spawn(binary, ["test", ...args, build], options);
+  child = spawn(binary, ["test", "-s", "http=127.0.0.1:0", ...args, build], options);
   const [code] = await once(child, "exit");
   if (code !== 0 && !stopping) throw Error("workerd migrations failed");
   child = undefined;

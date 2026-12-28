@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "timestamp": "2026-12-28T01:52:22.593Z",
+  "profile": "loopback",
+  "label": "standalone-compose",
+  "origin": "https://127.0.0.1:18787",
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "osRelease": "27.3.0",
+    "node": "v26.8.2"
+  },
+  "workload": {
+    "directoryFiles": 50,
+    "listIterations": 20,
+    "largeFileBytes": 33554432
+  },
+  "listing": {
+    "propfind": {
+      "count": 20,
+      "minMs": 3.562,
+      "meanMs": 13.778,
+      "p50Ms": 7.167,
+      "p95Ms": 26.034,
+      "maxMs": 97.308
+    },
+    "rest": {
+      "count": 20,
+      "minMs": 2.835,
+      "meanMs": 8.395,
+      "p50Ms": 5.25,
+      "p95Ms": 18.733,
+      "maxMs": 23.244
+    }
+  },
+  "throughput": {
+    "uploadBytes": 33554432,
+    "uploadSeconds": 0.424,
+    "uploadMiBPerSecond": 75.54,
+    "downloadBytes": 33554432,
+    "downloadSeconds": 0.149,
+    "downloadMiBPerSecond": 215.01,
+    "checksumVerified": true
+  },
+  "memory": {
+    "clientRss": {
+      "baselineBytes": 85311488,
+      "peakBytes": 145440768,
+      "deltaBytes": 60129280
+    },
+    "serverContainer": {
+      "name": "4ff2930238d8443971f839784f17f6f9e6b8fb152a26c5716d85f0ba0bf3ccc0",
+      "available": true,
+      "baselineBytes": 55931044,
+      "peakBytes": 66783805,
+      "deltaBytes": 10852761
+    }
+  }
+}

@@ -500,6 +500,79 @@ try {
     "rig",
   );
 
+  // Concurrency conflict: conditional concurrent overwrites keep exactly one complete winner.
+  const currentTest = checked(
+    await call("GET", "/dav/Docs/test.txt", { basic }),
+    200,
+    "read before concurrency test",
+  );
+  const conflictEtag = String(currentTest.headers.etag);
+  const [overwriteA, overwriteB] = await Promise.all([
+    call("PUT", "/dav/Docs/test.txt", {
+      basic,
+      data: "concurrent-winner-one",
+      headers: { "If-Match": conflictEtag },
+    }),
+    call("PUT", "/dav/Docs/test.txt", {
+      basic,
+      data: "concurrent-winner-two-longer",
+      headers: { "If-Match": conflictEtag },
+    }),
+  ]);
+  assert.deepEqual(
+    [overwriteA.status, overwriteB.status].sort(),
+    [204, 412],
+    "concurrent conflict",
+  );
+  const conflictWinner =
+    overwriteA.status === 204 ? "concurrent-winner-one" : "concurrent-winner-two-longer";
+  assert.equal(
+    checked(await call("GET", "/dav/Docs/test.txt", { basic }), 200, "winner complete").body,
+    conflictWinner,
+  );
+
+  // Client stream interruption: an aborted large upload must keep the committed file intact.
+  {
+    const intactBefore = checked(
+      await call("GET", "/dav/Docs/test.txt", { basic }),
+      200,
+      "before aborted upload",
+    );
+    await new Promise((resolveAbort) => {
+      const req = https.request(
+        origin + "/dav/Docs/test.txt",
+        {
+          method: "PUT",
+          rejectUnauthorized: false,
+          headers: {
+            Authorization: basic,
+            "Content-Length": String(4 * 1024 * 1024),
+          },
+        },
+        () => resolveAbort(),
+      );
+      req.on("error", () => resolveAbort());
+      req.write(Buffer.alloc(512 * 1024, 0x41));
+      setTimeout(() => {
+        req.destroy();
+        resolveAbort();
+      }, 40);
+    });
+    await sleep(250);
+    const intactAfter = checked(
+      await call("GET", "/dav/Docs/test.txt", { basic }),
+      200,
+      "after aborted upload",
+    );
+    assert.equal(intactAfter.headers.etag, intactBefore.headers.etag, "aborted upload ETag");
+    assert.equal(intactAfter.body, intactBefore.body, "aborted upload preserves bytes");
+  }
+  checked(
+    await call("PUT", "/dav/Docs/test.txt", { basic, data: "original" }),
+    204,
+    "restore fixture content",
+  );
+
   const delta = await changes(beforeCopy);
   assert.equal(delta.hasMore, false);
   assert.ok(delta.nextCursor);
@@ -685,6 +758,26 @@ try {
     "unpublish public file",
   );
   checked(await call("GET", publicFile.contentUrl), 404, "revoked public file");
+  // Lift the quota so the cleanup fixture can be staged and deleted.
+  checked(
+    await call("PATCH", api + "/admin/users/" + user.id + "/quota", {
+      session: admin,
+      data: { quotaBytes: null },
+    }),
+    200,
+    "lift quota for cleanup fixture",
+  );
+  // Seed an unreferenced object for the shared scheduled/maintenance cleanup check.
+  checked(
+    await call("PUT", "/dav/maintenance-temp.txt", { basic, data: "temporary cleanup object" }),
+    201,
+    "seed cleanup object",
+  );
+  checked(
+    await call("DELETE", "/dav/maintenance-temp.txt", { basic }),
+    204,
+    "delete cleanup object",
+  );
   checked(
     await call("DELETE", api + "/credentials/" + credential.id, { session: own }),
     204,
@@ -693,6 +786,63 @@ try {
   checked(await call("GET", "/dav/Docs/test.txt", { basic }), 401, "revoked DAV credential");
   checked(await call("POST", api + "/auth/logout", { session: own }), 204, "logout");
   checked(await call("GET", api + "/auth/me", { session: own }), 401, "revoked web session");
+
+  // Shared maintenance entrypoint (same implementation as the scheduled handler):
+  // first pass marks the unreferenced object, second pass retires and deletes it,
+  // and the future cleanup time also expires old sessions/rate-limit rows.
+  const maintenanceNow = Date.now();
+  const maintenanceAdmin = cookie(
+    checked(
+      await call("POST", api + "/auth/login", { data: { username: "admin", password } }),
+      200,
+      "maintenance admin login",
+    ),
+  );
+  const maintenanceFirst = checked(
+    await call("POST", api + "/admin/system/maintenance", {
+      session: maintenanceAdmin,
+      data: { asOf: new Date(maintenanceNow + 25 * 60 * 60 * 1000).toISOString() },
+    }),
+    200,
+    "maintenance observation pass",
+  ).body;
+  assert.equal(maintenanceFirst.collected, 0, "first cleanup pass only observes");
+  checked(
+    await call("GET", api + "/auth/me", { session: maintenanceAdmin }),
+    401,
+    "future maintenance expires old session",
+  );
+  const maintenanceAdmin2 = cookie(
+    checked(
+      await call("POST", api + "/auth/login", { data: { username: "admin", password } }),
+      200,
+      "maintenance admin relogin",
+    ),
+  );
+  const maintenanceSecond = checked(
+    await call("POST", api + "/admin/system/maintenance", {
+      session: maintenanceAdmin2,
+      data: { asOf: new Date(maintenanceNow + 50 * 60 * 60 * 1000).toISOString() },
+    }),
+    200,
+    "maintenance retirement pass",
+  ).body;
+  assert.ok(maintenanceSecond.collected >= 1, "second cleanup pass collects retired object");
+  const maintenanceAdmin3 = cookie(
+    checked(
+      await call("POST", api + "/auth/login", { data: { username: "admin", password } }),
+      200,
+      "maintenance audit login",
+    ),
+  );
+  assert.ok(
+    checked(
+      await call("GET", api + "/admin/audit", { session: maintenanceAdmin3 }),
+      200,
+      "maintenance audit",
+    ).body.events.some((e) => e.kind === "system.maintenance_run"),
+    "maintenance audit event",
+  );
   if (!compose && workerd && !process.env.DAVORA_TEST_WORKERD_IMAGE) {
     await stopLocal();
     const output = ".cloudflare/output/v1/workers/default";
@@ -707,12 +857,20 @@ try {
     await cp("scripts/workerd/bindings-test.mjs", join(root, "bundle/index.js"));
     execFileSync(
       "node_modules/.bin/workerd",
-      ["test", "--experimental", "--data-dir", config.DAVORA_WORKERD_DATA, state],
+      [
+        "test",
+        "-s",
+        "http=127.0.0.1:0",
+        "--experimental",
+        "--data-dir",
+        config.DAVORA_WORKERD_DATA,
+        state,
+      ],
       { env: {}, stdio: "inherit" },
     );
   }
   console.log(
-    "PASS: eight migrations; restart, incremental sync, pinned preview, real HTTPS setup, roles, REST/DAV CRUD, Class 2 locking, grants, public files, ETags, partial-write protection, quota, audit and revocation.",
+    "PASS: nine migrations; restart, incremental sync, pinned preview, concurrent conflict, interrupted upload, scheduled cleanup, real HTTPS setup, roles, REST/DAV CRUD, Class 2 locking, grants, public files, ETags, partial-write protection, quota, audit and revocation.",
   );
 } catch (error) {
   console.error("Local HTTPS verification failed", error.message);
