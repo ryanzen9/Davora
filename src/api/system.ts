@@ -4,6 +4,7 @@ import type { AppEnv } from "../auth/middleware.ts";
 import { requireWebAdmin, requireWebSession } from "../auth/session.ts";
 import { pageLimit, sessionCondition } from "../auth/accounts.ts";
 import { readObject } from "../auth/admin.ts";
+import { runMaintenance } from "../runtime/maintenance.ts";
 
 type Ctx = Context<AppEnv>;
 async function usage(c: Ctx, id: string) {
@@ -93,6 +94,30 @@ systemAdmin.get("/audit", async (c) => {
     events: results.slice(0, limit),
     nextCursor: results.length > limit ? String(results[limit - 1].id) : null,
   });
+});
+systemAdmin.post("/system/maintenance", async (c) => {
+  const runtime = getRuntime(c);
+  let body: Record<string, unknown> | null = null;
+  if (c.req.raw.body !== null) {
+    body = await readObject(c);
+    if (!body) return c.json({ error: "Invalid maintenance request" }, 400);
+  }
+  let time = Date.now();
+  if (body && body.asOf !== undefined) {
+    const parsed = typeof body.asOf === "number" ? body.asOf : Date.parse(String(body.asOf));
+    if (!Number.isFinite(parsed) || parsed < 0)
+      return c.json({ error: "Invalid asOf timestamp" }, 400);
+    time = parsed;
+  }
+  const result = await runMaintenance(runtime.db, runtime.files, time);
+  const actor = c.get("webPrincipal");
+  await runtime.db
+    .prepare(
+      "INSERT INTO audit_events(kind,actor_id,subject_type,subject_id,subject_user_id) VALUES('system.maintenance_run',?,'system',?,?)",
+    )
+    .bind(actor.id, new Date(time).toISOString(), actor.id)
+    .run();
+  return c.json({ collected: result.collected, at: new Date(time).toISOString() });
 });
 export const systemPersonal = new Hono<AppEnv>();
 systemPersonal.get("/usage", requireWebSession, (c) => usage(c, c.get("webPrincipal").id));

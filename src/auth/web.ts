@@ -10,6 +10,7 @@ import { publicAdmin, publicApi } from "../api/public-files.ts";
 import { resources } from "../api/resources.ts";
 import { grants, roots } from "./grants.ts";
 import { accounts } from "./accounts.ts";
+import { migrationAdmin } from "../migration/api.ts";
 import { personalCredentials, adminCredentials } from "./web-credentials.ts";
 import {
   type Role,
@@ -184,6 +185,7 @@ web.patch("/auth/password", requireWebSession, async (c) => {
 // the root-mounted session middleware below.
 web.route("/public", publicApi);
 
+web.route("/admin/migration", migrationAdmin);
 web.route("/admin", accounts);
 web.route("/admin", adminCredentials);
 web.route("/", personalCredentials);
