@@ -238,7 +238,7 @@ export default function TextViewer({
       <div className="flex h-full min-h-0 w-full flex-col">
         {state.truncated && <TruncatedNotice resource={resource} totalBytes={state.totalBytes} />}
         <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-5">
-          <div className="mx-auto min-h-full max-w-4xl rounded-xl border border-white/10 bg-[#202124]">
+          <div className="mx-auto min-h-full max-w-4xl rounded-xl border border-white/10 bg-preview-panel">
             <TextSurface
               text={state.text}
               wrap={wrap}

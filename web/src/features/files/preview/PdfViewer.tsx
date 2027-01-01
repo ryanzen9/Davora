@@ -472,7 +472,7 @@ export default function PdfViewer({
     <>
       <div
         ref={scrollRef}
-        className="h-full w-full overflow-auto bg-[#26272b] p-4"
+        className="h-full w-full overflow-auto bg-preview-canvas p-4"
         data-preview-no-swipe={horizontalScrollable ? "true" : undefined}
         onScroll={() => {
           // Defer layout reads to the next frame while preserving smooth scrolling.

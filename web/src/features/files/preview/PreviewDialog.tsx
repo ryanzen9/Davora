@@ -180,7 +180,7 @@ export function PreviewDialog({ initialId, files, onClose }: PreviewDialogProps)
       <Dialog open onOpenChange={(open) => !open && closePreview()}>
         <DialogContent
           data-preview-dialog
-          className="fixed inset-0 top-0 left-0 z-50 flex h-dvh w-screen max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 bg-[#18191b] p-0 text-white ring-0 sm:max-w-none"
+          className="fixed inset-0 top-0 left-0 z-50 flex h-dvh w-screen max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 bg-preview p-0 text-white shadow-none ring-0 sm:max-w-none"
         >
           <DialogTitle className="sr-only">File preview</DialogTitle>
           <DialogDescription className="sr-only">Read-only file preview</DialogDescription>
@@ -297,7 +297,7 @@ export function PreviewDialog({ initialId, files, onClose }: PreviewDialogProps)
       <DialogContent
         data-preview-dialog
         showCloseButton={false}
-        className="fixed inset-0 top-0 left-0 z-50 flex h-dvh w-screen max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-[#18191b] p-0 text-white ring-0 sm:max-w-none data-open:zoom-in-100 data-closed:zoom-out-100"
+        className="fixed inset-0 top-0 left-0 z-50 flex h-dvh w-screen max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-preview p-0 text-white shadow-none ring-0 sm:max-w-none data-open:zoom-in-100 data-closed:zoom-out-100"
         onEscapeKeyDown={handleEscape}
         aria-describedby={undefined}
       >
@@ -385,7 +385,7 @@ export function PreviewDialog({ initialId, files, onClose }: PreviewDialogProps)
           </div>
           {detailsOpen && (
             <aside
-              className="absolute inset-y-0 right-0 z-20 w-[min(18rem,85vw)] overflow-auto border-l border-white/10 bg-[#212225] p-5 shadow-2xl md:static md:z-auto md:w-72 md:shrink-0 md:shadow-none"
+              className="absolute inset-y-0 right-0 z-20 w-[min(18rem,85vw)] overflow-auto border-l border-white/10 bg-preview-panel p-5 shadow-2xl md:static md:z-auto md:w-72 md:shrink-0 md:shadow-none"
               aria-label="File details"
             >
               <div className="mb-5 flex items-center justify-between">

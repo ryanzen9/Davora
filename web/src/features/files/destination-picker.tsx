@@ -29,6 +29,7 @@ export function DestinationPicker({
   });
   const page = query.data;
   const selected = page?.directory;
+  const isChosen = Boolean(chosen && selected && chosen.id === selected.id);
   const eligible =
     selected?.permission === "write" && !page?.breadcrumbs.some((b) => b.id === source.id);
   const go = (id: string | null) => {
@@ -92,7 +93,7 @@ export function DestinationPicker({
                 }
                 onClick={() => go(r.id)}
               >
-                <Folder />
+                <Folder className="text-folder" />
                 <span className="truncate">{r.name}</span>
                 {r.permission === "read" && (
                   <span className="ml-auto text-xs text-muted-foreground">Read only</span>
@@ -132,12 +133,12 @@ export function DestinationPicker({
           type="button"
           size="sm"
           disabled={disabled || !eligible || query.isFetching}
-          variant={chosen?.id === selected?.id ? "secondary" : "outline"}
+          variant={isChosen ? "secondary" : "outline"}
           onClick={() => {
             if (eligible && selected) onChoose(selected);
           }}
         >
-          {chosen?.id === selected?.id ? "Selected" : "Choose this folder"}
+          {isChosen ? "Selected" : "Choose this folder"}
         </Button>
       </div>
     </div>

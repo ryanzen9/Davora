@@ -288,7 +288,12 @@ export function UploadProgressDialog({
       <DialogContent showCloseButton={!busy} className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogDescription
+            aria-live="polite"
+            className={items.length > 1 ? "sr-only" : undefined}
+          >
+            {description}
+          </DialogDescription>
         </DialogHeader>
         <UploadProgressContent items={items} />
         <DialogFooter>

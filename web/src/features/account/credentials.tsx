@@ -88,7 +88,7 @@ export function CredentialPanel({ user }: { user?: User }) {
         {entries.map((c) => (
           <div key={c.id} className="flex flex-col gap-2 rounded-lg border p-2.5">
             <div className="flex items-center gap-2">
-              <Laptop className="size-4 shrink-0" />
+              <Laptop className="size-4 shrink-0 text-primary" />
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-sm break-words">{c.label}</p>
                 <p className="text-xs text-muted-foreground break-words">
@@ -96,7 +96,7 @@ export function CredentialPanel({ user }: { user?: User }) {
                 </p>
                 <p className="text-xs text-muted-foreground">{formatDate(c.createdAt)}</p>
               </div>
-              <Badge variant={c.active ? "secondary" : "outline"}>
+              <Badge variant={c.active ? "accent" : "outline"}>
                 {c.revokedAt ? "Revoked" : c.active ? "Active" : "Inactive"}
               </Badge>
             </div>
@@ -117,6 +117,7 @@ export function CredentialPanel({ user }: { user?: User }) {
                 <Button
                   size="sm"
                   variant="ghost"
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                   onClick={() => setConfirm({ id: c.id, label: c.label })}
                 >
                   <Unlink />
@@ -240,7 +241,7 @@ function CreateCredentialDialog({ user, close }: { user?: User; close: () => voi
         if (!o && !action.busy) close();
       }}
     >
-      <DialogContent className="max-h-[85vh] overflow-auto">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{secret ? "Save device password" : "Create device credential"}</DialogTitle>
           <DialogDescription>
@@ -395,6 +396,7 @@ function ConnectionDetails({ credentialId }: { credentialId?: string }) {
               id="connection-url"
               readOnly
               value={query.data.url}
+              className="font-mono text-xs! md:text-xs!"
               onFocus={(e) => e.target.select()}
             />
           </Field>

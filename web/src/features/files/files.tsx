@@ -108,6 +108,7 @@ import type { Category, Resource, Sort } from "@/lib/api/types";
 import { formatBytes, formatDate } from "@/lib/format";
 import {
   categoryOf,
+  resourceKind,
   listFiles,
   listCategoryFiles,
   categoryCounts,
@@ -213,7 +214,8 @@ export function FilesPage() {
     navigate = useNavigate(),
     wide = useInlineDetails();
   const category = search.category ?? null;
-  const folderId = category || !search.folder || search.folder === "all" ? null : search.folder;
+  const sourceFolder = !search.folder || search.folder === "all" ? null : search.folder;
+  const folderId = category ? null : sourceFolder;
   const [sort, setSort] = useState<Sort>("name"),
     [order, setOrder] = useState<"asc" | "desc">("asc");
   const pagingKey = JSON.stringify([folderId, category, sort, order]);
@@ -340,6 +342,7 @@ export function FilesPage() {
   });
   const selected = selectedRow && detailQuery.isSuccess ? detailQuery.data : null;
   const location = page?.directory;
+  const unavailable = !!folderId && query.isSuccess && !location;
   const editable = !category && location?.permission === "write" && !query.isError && !busy;
   const go = useCallback(
     (folder: string | null, cat?: Category) => {
@@ -483,9 +486,13 @@ export function FilesPage() {
             <button
               type="button"
               data-file-name={r.id}
+              title={r.path}
               className="flex w-full min-w-0 items-center gap-3 text-left"
             >
-              <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-foreground">
+              <span
+                data-kind={resourceKind(r)}
+                className="grid size-8 shrink-0 place-items-center rounded-lg"
+              >
                 <Icon className="size-4" />
               </span>
               <span className="min-w-0 flex flex-col gap-0.5">
@@ -584,12 +591,20 @@ export function FilesPage() {
     )
   );
   return (
-    <section className="@container/workspace flex flex-col gap-4 min-w-0">
+    <section className="@container/workspace flex flex-col gap-5 min-w-0">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Files</h1>
+          <h1 className="page-title">Files</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Browse your workspace, organize files and access shared folders.
+            {unavailable
+              ? "Choose another folder to continue."
+              : category
+                ? "Showing matches across all accessible folders."
+                : !folderId
+                  ? "Open a writable folder to upload files or create a folder."
+                  : location?.permission === "read"
+                    ? "You can view and download files in this read-only folder."
+                    : "Manage files and folders in this directory."}
           </p>
         </div>
         <Button disabled={!editable} onClick={() => uploadRef.current?.click()} size="lg">
@@ -623,7 +638,7 @@ export function FilesPage() {
         />
       </div>
       <div
-        className="grid grid-cols-2 gap-4 @min-[52rem]/workspace:grid-cols-4"
+        className="grid grid-cols-2 gap-3 @min-[46rem]/workspace:grid-cols-4"
         aria-label="File categories across all accessible folders"
       >
         {categories.map((c) => (
@@ -633,23 +648,21 @@ export function FilesPage() {
             disabled={busy}
             title="Browse all files you can access in this category"
             className="min-w-0 text-left rounded-xl focus-visible:outline"
-            onClick={() => (category === c.id ? go(null) : go(null, c.id))}
+            onClick={() => go(sourceFolder, category === c.id ? undefined : c.id)}
           >
             <Card
               className={cn(
-                "category-tile h-full",
-                category === c.id ? "ring-2 ring-foreground" : "hover:bg-accent/50",
+                "category-tile h-full flex-row items-center gap-3 px-3 py-4 sm:px-4",
+                category === c.id ? "ring-2 ring-primary bg-accent" : "hover:bg-accent/50",
               )}
             >
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <span className="grid size-10 place-items-center rounded-xl bg-muted">
-                    <c.icon className="size-5" />
-                  </span>
-                  <ArrowRight className="size-4 text-muted-foreground" />
-                </div>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-1">
+              <span
+                data-kind={c.id}
+                className="grid size-8 shrink-0 place-items-center rounded-lg sm:size-10"
+              >
+                <c.icon className="size-5" />
+              </span>
+              <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="text-sm font-medium">{c.label}</span>
                 <span className="text-xs text-muted-foreground">
                   {countsQuery.isSuccess
@@ -658,7 +671,8 @@ export function FilesPage() {
                       ? "Loading…"
                       : "Count unavailable"}
                 </span>
-              </CardContent>
+              </span>
+              <ArrowRight className="ml-auto hidden size-4 text-muted-foreground @min-[52rem]/workspace:block" />
             </Card>
           </button>
         ))}
@@ -682,7 +696,8 @@ export function FilesPage() {
                 <CardTitle>
                   {category
                     ? categories.find((c) => c.id === category)?.label
-                    : (location?.name ?? "All directories")}
+                    : (location?.name ??
+                      (unavailable ? "Unavailable directory" : "All directories"))}
                 </CardTitle>
                 <CardDescription>
                   {category
@@ -697,7 +712,6 @@ export function FilesPage() {
                   variant="ghost"
                   size="icon"
                   aria-label="Back"
-                  aria-disabled={busy}
                   disabled={busy || !window.history.state?.__TSR_index}
                   onClick={() => history.back()}
                 >
@@ -771,23 +785,38 @@ export function FilesPage() {
                 </BreadcrumbList>
               </Breadcrumb>
               <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  disabled={!editable}
-                  onClick={() => {
-                    setName("");
-                    setError("");
-                    if (folderId) setEdit({ kind: "new", parentId: folderId });
-                  }}
-                >
-                  <FolderPlus data-icon="inline-start" />
-                  New folder
-                </Button>
+                {category ? (
+                  <Button variant="outline" disabled={busy} onClick={() => go(sourceFolder)}>
+                    <X data-icon="inline-start" />
+                    Clear filter
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    disabled={!editable}
+                    onClick={() => {
+                      setName("");
+                      setError("");
+                      if (folderId) setEdit({ kind: "new", parentId: folderId });
+                    }}
+                  >
+                    <FolderPlus data-icon="inline-start" />
+                    New folder
+                  </Button>
+                )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" aria-label="Sort files" disabled={busy}>
+                    <Button
+                      variant="outline"
+                      aria-label="Sort files"
+                      title={`Sorted by ${sort === "modifiedAt" ? "modified date" : sort}, ${order === "asc" ? "ascending" : "descending"}`}
+                      disabled={busy}
+                    >
                       <ChevronsUpDown data-icon="inline-start" />
-                      <span className="hidden sm:inline">Sort</span>
+                      <span className="hidden sm:inline">
+                        {sort === "modifiedAt" ? "Modified" : sort === "size" ? "Size" : "Name"}{" "}
+                        {order === "asc" ? "↑" : "↓"}
+                      </span>
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
@@ -830,7 +859,7 @@ export function FilesPage() {
                 </EmptyHeader>
                 <Button onClick={() => void refresh()}>Retry</Button>
               </Empty>
-            ) : folderId && !category && !location ? (
+            ) : unavailable ? (
               <Empty>
                 <EmptyHeader>
                   <EmptyTitle>Folder unavailable</EmptyTitle>
@@ -876,9 +905,9 @@ export function FilesPage() {
                         <TableHead
                           key={h.id}
                           className={cn(
-                            "h-10 px-2 @min-[28rem]/list:px-4 text-xs font-medium text-muted-foreground",
+                            "h-10 px-2 @min-[28rem]/list:px-4",
                             (i === 1 || i === 3) && "hidden @min-[36rem]/list:table-cell",
-                            i === 2 && "hidden @min-[17rem]/list:table-cell",
+                            i === 2 && "hidden @min-[22rem]/list:table-cell",
                             i === 0 ? "w-[46%]" : "",
                           )}
                         >
@@ -904,7 +933,7 @@ export function FilesPage() {
                                 ),
                               );
                           }}
-                          className="group/row cursor-pointer h-12"
+                          className="group/row cursor-pointer h-14"
                         >
                           {row.getVisibleCells().map((cell, i) => (
                             <TableCell
@@ -912,7 +941,7 @@ export function FilesPage() {
                               className={cn(
                                 "px-2 @min-[28rem]/list:px-4 py-0",
                                 (i === 1 || i === 3) && "hidden @min-[36rem]/list:table-cell",
-                                i === 2 && "hidden @min-[17rem]/list:table-cell",
+                                i === 2 && "hidden @min-[22rem]/list:table-cell",
                                 i === 0 ? "max-w-[150px] sm:max-w-[280px]" : "",
                               )}
                             >
@@ -945,10 +974,13 @@ export function FilesPage() {
               </Table>
             )}
           </CardContent>
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 text-xs text-muted-foreground">
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 px-4 text-xs text-muted-foreground"
+            hidden={unavailable || query.isError || query.isPending}
+          >
             <span>
               {items.length}
-              {" items on this page"}
+              {items.length === 1 ? " item on this page" : " items on this page"}
               {location?.permission === "read" ? " · Read only" : ""}
             </span>
             <div className="flex items-center gap-2">
@@ -1362,7 +1394,10 @@ function ResourceDetails({
   return (
     <div className="flex flex-col gap-4 md:gap-5">
       <div className="flex items-center gap-3">
-        <div className="grid size-12 shrink-0 place-items-center rounded-xl bg-muted md:size-14">
+        <div
+          data-kind={resourceKind(r)}
+          className="grid size-12 shrink-0 place-items-center rounded-xl md:size-14"
+        >
           <Icon className="size-6 md:size-7" />
         </div>
         <div className="min-w-0">
