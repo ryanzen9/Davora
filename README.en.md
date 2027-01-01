@@ -12,11 +12,17 @@
 
 <p align="center">
   <a href="https://github.com/ryanzen9/Davora/actions/workflows/ci.yml"><img src="https://github.com/ryanzen9/Davora/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
-  <a href="https://github.com/ryanzen9/Davora/releases"><img src="https://img.shields.io/github/v/release/ryanzen9/Davora?color=242424" alt="Release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-242424" alt="MIT License" /></a>
+  <a href="https://github.com/ryanzen9/Davora/releases"><img src="https://img.shields.io/github/v/release/ryanzen9/Davora?color=087568" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-087568" alt="MIT License" /></a>
 </p>
 
-![Davora (达坞) file manager showing sample folders, files and category cards](docs/assets/files.png)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/files-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/files.png" />
+    <img src="docs/assets/files.png" alt="Davora (达坞) file manager showing sample folders, files and category cards" />
+  </picture>
+</p>
 
 ## Choose a deployment
 

@@ -25,7 +25,7 @@ export function AccountDialog({
   const { session } = useSession();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-auto">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>Personal account</DialogTitle>
           <DialogDescription>

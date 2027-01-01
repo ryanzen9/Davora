@@ -105,7 +105,7 @@ export default function MarkdownViewer({
         {state.truncated && <TruncatedNotice resource={resource} totalBytes={state.totalBytes} />}
         {showingSource ? (
           <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-5">
-            <div className="mx-auto min-h-full max-w-4xl rounded-xl border border-white/10 bg-[#202124]">
+            <div className="mx-auto min-h-full max-w-4xl rounded-xl border border-white/10 bg-preview-panel">
               <TextSurface
                 text={state.text}
                 wrap={wrap}

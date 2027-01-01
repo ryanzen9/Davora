@@ -1,15 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 184" role="img" aria-label="Davora">
   <style>
-    .surface { fill: #f7f7f7 }
-    .brand { fill: #171717 }
-    .line { stroke: #d2d2d2 }
+    .surface { fill: #f3f6f8 }
+    .frame { stroke: #dde5eb }
+    .brand { fill: #162c3c }
+    .line { stroke: #c6d3dc }
+    .mark-bg { fill: #087568 }
+    .mark-fg { stroke: #ffffff }
+    .glow-start { stop-color: #087568; stop-opacity: .12 }
+    .glow-end { stop-color: #087568; stop-opacity: 0 }
     @media (prefers-color-scheme: dark) {
-      .surface { fill: #1c1c1c }
-      .brand { fill: #fafafa }
-      .line { stroke: #444 }
+      .surface { fill: #17242e }
+      .frame { stroke: #30424f }
+      .brand { fill: #e9f1f6 }
+      .line { stroke: #30424f }
+      .mark-bg { fill: #59d8c3 }
+      .mark-fg { stroke: #062f2a }
+      .glow-start { stop-color: #59d8c3; stop-opacity: .14 }
+      .glow-end { stop-color: #59d8c3; stop-opacity: 0 }
     }
   </style>
   <defs>
+    <clipPath id="bounds">
+      <rect width="960" height="184" rx="22"/>
+    </clipPath>
+    <radialGradient id="top-glow" cx="50%" cy="0%" r="72%" fx="50%" fy="0%">
+      <stop offset="0%" class="glow-start"/>
+      <stop offset="100%" class="glow-end"/>
+    </radialGradient>
     <pattern id="dots" x="8" y="4" width="16" height="16" patternUnits="userSpaceOnUse">
       <circle cx="8" cy="8" r="1" class="brand" opacity=".14"/>
     </pattern>
@@ -20,13 +37,17 @@
       <circle cx="16" cy="140" r="5" class="surface"/>
     </g>
   </defs>
-  <rect width="960" height="184" rx="22" class="surface"/>
-  <path fill="url(#dots)" d="M0 20h256v144H0zM704 20h256v144H704z"/>
-  <use href="#links"/>
-  <use href="#links" transform="translate(960 184) rotate(180)"/>
-  <g transform="translate(309 50) scale(1.3125)">
-    <rect width="64" height="64" rx="16" fill="#171717" stroke="#fff" stroke-opacity=".22"/>
-  <path d="M21 43h23a9 9 0 0 0 0-18 13 13 0 0 0-25-2 10 10 0 0 0 2 20Z" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round"/>
+  <g clip-path="url(#bounds)">
+    <rect width="960" height="184" class="surface"/>
+    <rect width="960" height="184" fill="url(#top-glow)"/>
+    <path fill="url(#dots)" d="M0 20h256v144H0zM704 20h256v144H704z"/>
+    <use href="#links"/>
+    <use href="#links" transform="translate(960 184) rotate(180)"/>
   </g>
-  <text x="412" y="119" class="brand" font-family="Geist,Helvetica Neue,Arial,sans-serif" font-size="78" font-weight="700" letter-spacing="-4">Davora</text>
+  <rect x=".5" y=".5" width="959" height="183" rx="21.5" fill="none" class="frame"/>
+  <g transform="translate(309 50) scale(1.3125)">
+    <rect width="64" height="64" rx="16" class="mark-bg" stroke="#fff" stroke-opacity=".22"/>
+    <path d="M21 43h23a9 9 0 0 0 0-18 13 13 0 0 0-25-2 10 10 0 0 0 2 20Z" fill="none" class="mark-fg" stroke-width="3" stroke-linejoin="round"/>
+  </g>
+  <text x="412" y="119" class="brand" font-family="&quot;Geist Variable&quot;, Geist, -apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, Arial, sans-serif" font-size="78" font-weight="700" letter-spacing="-4">Davora</text>
 </svg>

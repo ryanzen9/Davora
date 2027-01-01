@@ -158,9 +158,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
             <Skeleton className="h-4 w-full" />
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <Skeleton className="h-9 w-full" />
-            <Skeleton className="h-9 w-full" />
-            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-11 w-full" />
+            <Skeleton className="h-11 w-full" />
+            <Skeleton className="h-11 w-full" />
           </CardContent>
         </Card>
       </AuthShell>
@@ -170,11 +170,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
       <AuthShell>
         <Card className="w-full max-w-sm workspace-panel">
           <CardHeader>
-            <CardTitle>Unable to connect</CardTitle>
+            <CardTitle className="text-xl">Unable to connect</CardTitle>
             <CardDescription>{failure}</CardDescription>
           </CardHeader>
           <CardContent>
-            <Button onClick={() => void load()} className="w-full">
+            <Button onClick={() => void load()} className="w-full min-h-11">
               Retry
             </Button>
           </CardContent>
@@ -190,7 +190,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 function AuthShell({ children }: { children: ReactNode }) {
   const { resolvedTheme, setTheme } = useTheme();
   return (
-    <main className="relative flex min-h-svh items-center justify-center p-5">
+    <main className="auth-shell relative flex min-h-svh items-center justify-center px-5 py-16">
       <Button
         className="absolute top-5 right-5"
         variant="ghost"
@@ -208,7 +208,7 @@ function AuthShell({ children }: { children: ReactNode }) {
           <span className="text-2xl font-semibold tracking-tight">Davora</span>
         </div>
         {children}
-        <p className="text-xs text-muted-foreground">Your file workspace</p>
+        <p className="text-xs text-muted-foreground">Davora · WebDAV workspace</p>
       </div>
     </main>
   );
@@ -224,21 +224,28 @@ function AuthForm({
     [password, setPassword] = useState(""),
     [confirm, setConfirm] = useState(""),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [invalid, setInvalid] = useState("");
+  function rejectField(id: string, message: string) {
+    setInvalid(id);
+    setError(message);
+    requestAnimationFrame(() => document.getElementById(id)?.focus());
+  }
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
     setError("");
+    setInvalid("");
     if (!/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(username.trim())) {
-      setError("Enter a valid lowercase username.");
+      rejectField("username", "Enter a valid lowercase username.");
       return;
     }
     if (setup && password !== confirm) {
-      setError("Passwords do not match.");
+      rejectField("confirm-password", "Passwords do not match.");
       return;
     }
     if (new TextEncoder().encode(password).length > 256) {
-      setError("Password must not exceed 256 UTF-8 bytes.");
+      rejectField("password", "Password must not exceed 256 UTF-8 bytes.");
       return;
     }
     setBusy(true);
@@ -263,12 +270,22 @@ function AuthForm({
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form className="flex flex-col gap-5" onSubmit={submit}>
+        <form
+          className="flex flex-col gap-5"
+          onSubmit={submit}
+          onChange={() => {
+            setError("");
+            setInvalid("");
+          }}
+        >
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor="username">Username</FieldLabel>
               <Input
+                aria-invalid={invalid === "username"}
+                aria-describedby={invalid === "username" ? "auth-error" : undefined}
                 id="username"
+                className="min-h-11"
                 autoComplete="username"
                 maxLength={64}
                 required
@@ -276,6 +293,11 @@ function AuthForm({
                 onChange={(e) => setUsername(e.target.value)}
                 disabled={busy}
               />
+              {invalid === "username" && (
+                <p id="auth-error" role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              )}
               {setup && (
                 <FieldDescription>
                   Lowercase letters, numbers, dots, underscores or hyphens.
@@ -285,8 +307,11 @@ function AuthForm({
             <Field>
               <FieldLabel htmlFor="password">Password</FieldLabel>
               <Input
+                aria-invalid={invalid === "password"}
+                aria-describedby={invalid === "password" ? "auth-error" : undefined}
                 id="password"
                 type="password"
+                className="min-h-11"
                 autoComplete={setup ? "new-password" : "current-password"}
                 required
                 minLength={12}
@@ -295,14 +320,22 @@ function AuthForm({
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={busy}
               />
+              {invalid === "password" && (
+                <p id="auth-error" role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              )}
               {setup && <FieldDescription>At least 12 characters.</FieldDescription>}
             </Field>
             {setup && (
               <Field>
                 <FieldLabel htmlFor="confirm-password">Confirm password</FieldLabel>
                 <Input
+                  aria-invalid={invalid === "confirm-password"}
+                  aria-describedby={invalid === "confirm-password" ? "auth-error" : undefined}
                   id="confirm-password"
                   type="password"
+                  className="min-h-11"
                   autoComplete="new-password"
                   required
                   minLength={12}
@@ -311,15 +344,20 @@ function AuthForm({
                   onChange={(e) => setConfirm(e.target.value)}
                   disabled={busy}
                 />
+                {invalid === "confirm-password" && (
+                  <p id="auth-error" role="alert" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                )}
               </Field>
             )}
           </FieldGroup>
-          {error && (
+          {error && !invalid && (
             <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
           )}
-          <Button type="submit" className="w-full" disabled={busy}>
+          <Button type="submit" className="w-full min-h-11" disabled={busy}>
             {busy ? "Please wait…" : setup ? "Create administrator" : "Sign in"}
           </Button>
         </form>

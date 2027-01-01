@@ -95,10 +95,10 @@ function AdminUsers() {
     />
   );
   return (
-    <section className="@container/workspace flex flex-col gap-4 min-w-0">
+    <section className="@container/workspace flex flex-col gap-5 min-w-0">
       <div className="flex flex-wrap justify-between items-end gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Users</h1>
+          <h1 className="page-title">Users</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Manage accounts, directory access and device credentials.
           </p>
@@ -133,7 +133,7 @@ function AdminUsers() {
             <CardHeader>
               <div className="flex items-center justify-between gap-2">
                 <CardDescription>{s.label}</CardDescription>
-                <s.icon className="size-4 text-muted-foreground" />
+                <s.icon className="size-4 text-primary" />
               </div>
             </CardHeader>
             <CardContent className="text-2xl font-semibold tabular-nums">
@@ -220,7 +220,7 @@ function AdminUsers() {
                         {u.role}
                       </TableCell>
                       <TableCell className="hidden @min-[17rem]/list:table-cell">
-                        <Badge variant={u.disabledAt ? "outline" : "secondary"}>
+                        <Badge variant={u.disabledAt ? "outline" : "accent"}>
                           {u.disabledAt ? "Disabled" : "Active"}
                         </Badge>
                       </TableCell>
@@ -244,7 +244,10 @@ function AdminUsers() {
                               <DropdownMenuItem onSelect={() => setSelected(u.id)}>
                                 View details
                               </DropdownMenuItem>
-                              <DropdownMenuItem onSelect={() => setStatus(u)}>
+                              <DropdownMenuItem
+                                variant={u.disabledAt ? "default" : "destructive"}
+                                onSelect={() => setStatus(u)}
+                              >
                                 {u.disabledAt ? "Enable" : "Disable"} user
                               </DropdownMenuItem>
                               <DropdownMenuItem
@@ -283,7 +286,7 @@ function AdminUsers() {
           <SheetContent
             side="bottom"
             showCloseButton={false}
-            className="max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-2xl [&>[data-slot=card]]:shrink-0"
+            className="max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-2xl [&>[data-slot=card]]:shrink-0 [&>[data-slot=card]]:rounded-none [&>[data-slot=card]]:bg-transparent [&>[data-slot=card]]:shadow-none [&>[data-slot=card]]:ring-0"
           >
             <SheetTitle className="sr-only">User details</SheetTitle>
             <SheetDescription className="sr-only">Manage the selected account</SheetDescription>
@@ -374,7 +377,15 @@ function UserDetails({
                 <Separator />
                 <UsagePanel user={user} />
                 <Separator />
-                <Button variant="outline" onClick={() => onStatus(user)}>
+                <Button
+                  variant="outline"
+                  className={
+                    !user.disabledAt
+                      ? "text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      : undefined
+                  }
+                  onClick={() => onStatus(user)}
+                >
                   {user.disabledAt ? "Enable" : "Disable"} user
                 </Button>
                 <Button

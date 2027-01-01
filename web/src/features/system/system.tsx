@@ -61,7 +61,24 @@ function HealthCards({ status }: { status: SystemStatus | undefined }) {
   const metrics = [
     {
       label: "System status",
-      value: status ? (status.status === "ok" ? "Operational" : "Degraded") : "—",
+      value: status ? (
+        <span
+          className={
+            status.status === "ok"
+              ? "inline-flex max-w-full flex-wrap items-center gap-1.5 @min-[22rem]/workspace:gap-2 text-primary"
+              : "inline-flex max-w-full flex-wrap items-center gap-1.5 @min-[22rem]/workspace:gap-2 text-destructive"
+          }
+        >
+          {status.status === "ok" ? (
+            <CircleCheck className="size-4 @min-[22rem]/workspace:size-5 shrink-0" />
+          ) : (
+            <CircleAlert className="size-4 @min-[22rem]/workspace:size-5 shrink-0" />
+          )}
+          <span>{status.status === "ok" ? "Operational" : "Degraded"}</span>
+        </span>
+      ) : (
+        "—"
+      ),
       detail: status ? "Storage availability" : "Unavailable",
       icon: Activity,
     },
@@ -92,11 +109,11 @@ function HealthCards({ status }: { status: SystemStatus | undefined }) {
             <CardHeader>
               <div className="flex justify-between items-center gap-2">
                 <CardDescription>{m.label}</CardDescription>
-                <m.icon className="size-4 text-muted-foreground shrink-0" />
+                <m.icon className="size-4 text-primary shrink-0" />
               </div>
             </CardHeader>
             <CardContent>
-              <p className="text-lg @min-[22rem]/workspace:text-xl @min-[30rem]/workspace:text-2xl font-semibold tracking-tight tabular-nums break-words">
+              <p className="text-[0.9375rem] @min-[22rem]/workspace:text-xl @min-[30rem]/workspace:text-2xl font-semibold tracking-tight tabular-nums break-words">
                 {m.value}
               </p>
               <p className="text-xs text-muted-foreground mt-1">{m.detail}</p>
@@ -126,7 +143,7 @@ function HealthCards({ status }: { status: SystemStatus | undefined }) {
               },
             ].map((s) => (
               <div key={s.label} className="flex items-center gap-3">
-                <span className="size-10 grid place-items-center rounded-lg bg-muted shrink-0">
+                <span className="size-10 grid place-items-center rounded-lg bg-accent text-accent-foreground shrink-0">
                   <s.icon className="size-5" />
                 </span>
                 <div className="flex-1 min-w-0">
@@ -134,7 +151,13 @@ function HealthCards({ status }: { status: SystemStatus | undefined }) {
                   <p className="text-xs text-muted-foreground">{s.detail}</p>
                 </div>
                 <Badge
-                  variant={s.value === "unavailable" ? "destructive" : "outline"}
+                  variant={
+                    s.value === "ok"
+                      ? "accent"
+                      : s.value === "unavailable"
+                        ? "destructive"
+                        : "outline"
+                  }
                   className="gap-1"
                 >
                   {s.value === "ok" ? (
@@ -159,7 +182,7 @@ function HealthCards({ status }: { status: SystemStatus | undefined }) {
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <div className="flex items-center gap-3">
-              <span className="grid size-10 place-items-center rounded-lg bg-muted shrink-0">
+              <span className="grid size-10 place-items-center rounded-lg bg-accent text-accent-foreground shrink-0">
                 <Server className="size-5" />
               </span>
               <div className="flex-1">
@@ -180,7 +203,10 @@ function HealthCards({ status }: { status: SystemStatus | undefined }) {
             </div>
             <div className="flex justify-between gap-2 text-sm">
               <span className="text-muted-foreground">API status</span>
-              <Badge variant="outline">{status ? "Responding" : "Unknown"}</Badge>
+              <Badge variant={status ? "accent" : "outline"} className="gap-1">
+                {status && <CircleCheck />}
+                {status ? "Responding" : "Unknown"}
+              </Badge>
             </div>
           </CardContent>
         </Card>
@@ -240,10 +266,10 @@ function SystemWorkspace({ sessionId }: { sessionId: string }) {
   const refreshing = health.isFetching || audit.isFetching;
   const page = audit.data;
   return (
-    <section className="@container/workspace flex flex-col gap-4 min-w-0">
+    <section className="@container/workspace flex flex-col gap-5 min-w-0">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">System</h1>
+          <h1 className="page-title">System</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Service health, storage and recent activity.
           </p>

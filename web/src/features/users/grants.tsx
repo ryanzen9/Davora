@@ -70,7 +70,7 @@ export function GrantsPanel({ user }: { user: User }) {
         {items.map((g) => (
           <div key={g.id} className="rounded-lg border p-2.5 flex flex-col gap-2">
             <div className="flex items-start gap-2">
-              <FolderKey className="size-4 shrink-0 mt-1" />
+              <FolderKey className="size-4 shrink-0 mt-1 text-folder" />
               <div className="flex-1 min-w-0">
                 <p className="break-words text-sm font-medium">
                   {g.path ?? "Directory unavailable"}
@@ -80,7 +80,7 @@ export function GrantsPanel({ user }: { user: User }) {
                 </p>
                 <p className="text-xs text-muted-foreground">{permissionLabel(g.permission)}</p>
               </div>
-              <Badge variant="outline">
+              <Badge variant={g.revokedAt ? "outline" : g.path === null ? "destructive" : "accent"}>
                 {g.revokedAt ? "Revoked" : g.path === null ? "Unavailable" : "Granted"}
               </Badge>
             </div>
@@ -111,6 +111,7 @@ export function GrantsPanel({ user }: { user: User }) {
                 <Button
                   size="sm"
                   variant="ghost"
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                   disabled={action.busy}
                   onClick={() => {
                     action.setError("");
@@ -193,7 +194,7 @@ function GrantDialog({ user, close }: { user: User; close: () => void }) {
         if (!o && !action.busy) close();
       }}
     >
-      <DialogContent className="max-h-[85vh] overflow-auto">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>Grant directory access</DialogTitle>
           <DialogDescription>

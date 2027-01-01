@@ -3,7 +3,10 @@ import type { Category, Resource, Sort } from "@/lib/api/types";
 
 export const PAGE_SIZE = 50;
 export const resourceQueryKey = (sessionId: string) => ["session", sessionId, "resources"] as const;
-export function categoryOf(resource: Resource): Category | null {
+export type ResourceKind = "folder" | Category;
+export function categoryOf(
+  resource: Pick<Resource, "kind" | "name" | "contentType">,
+): Category | null {
   if (resource.kind !== "file") return null;
   const type = resource.contentType?.split(";")[0].trim().toLowerCase() ?? "";
   const name = resource.name.toLowerCase();
@@ -29,6 +32,11 @@ export function categoryOf(resource: Resource): Category | null {
   if (/\.(pdf|docx?|xlsx?|pptx?|txt|md|csv|rtf|odt|ods|odp|json|xml)$/.test(name))
     return "documents";
   return "other";
+}
+export function resourceKind(
+  resource: Pick<Resource, "kind" | "name" | "contentType">,
+): ResourceKind {
+  return resource.kind === "directory" ? "folder" : (categoryOf(resource) ?? "other");
 }
 export const listFiles = async (
   folderId: string | null,

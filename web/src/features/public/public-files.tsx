@@ -61,6 +61,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { More, QueryNotice, useAction, useRoots } from "@/features/account/shared";
+import { resourceKind } from "@/features/files/files-api";
 import {
   absolutePublicUrl,
   fetchAllPublishedResourceIds,
@@ -122,10 +123,10 @@ function PublicWorkspace({ sessionId }: { sessionId: string }) {
   };
   const refreshing = query.isFetching;
   return (
-    <section className="@container/workspace flex flex-col gap-4 min-w-0">
+    <section className="@container/workspace flex flex-col gap-5 min-w-0">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Public API</h1>
+          <h1 className="page-title">Public API</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Choose specific files or folders to expose through a read-only REST API without signing
             in.
@@ -284,7 +285,7 @@ export function PublishedFilesTable({
   onUnpublish: (file: AdminPublicFile) => void;
 }) {
   return (
-    <Table aria-label="Published items">
+    <Table className="published-table" aria-label="Published items">
       <TableHeader>
         <TableRow>
           <TableHead className="pl-4">Item</TableHead>
@@ -310,7 +311,10 @@ export function PublishedFilesTable({
             <TableRow key={file.id} className="h-16">
               <TableCell className="pl-4 max-w-[280px]">
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted">
+                  <span
+                    data-kind={resourceKind(file)}
+                    className="grid size-8 shrink-0 place-items-center rounded-lg"
+                  >
                     <Icon className="size-4" />
                   </span>
                   <div className="min-w-0">
@@ -323,7 +327,7 @@ export function PublishedFilesTable({
                     >
                       {file.path}
                     </p>
-                    <p className="truncate font-mono text-[11px] text-muted-foreground">
+                    <p className="truncate font-mono text-xs text-muted-foreground">
                       {displayEndpoint}
                     </p>
                   </div>
@@ -389,6 +393,7 @@ export function PublishedFilesTable({
                   <Button
                     variant="ghost"
                     size="icon"
+                    className="text-destructive hover:text-destructive"
                     title="Unpublish"
                     aria-label={`Unpublish ${file.name}`}
                     disabled={busy}
@@ -426,7 +431,7 @@ function SpaceChooser({
             className="w-full justify-start text-left"
             onClick={() => onChoose(root)}
           >
-            <Folder />
+            <Folder className="text-folder" />
             <span className="flex-1 truncate">{root.name}</span>
             <ChevronRight />
           </Button>
@@ -536,7 +541,7 @@ function PublishFilesDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[85vh] grid-cols-1 overflow-x-hidden overflow-y-auto sm:max-w-lg!">
+      <DialogContent className="grid-cols-1 overflow-x-hidden sm:max-w-lg!">
         <DialogHeader>
           <DialogTitle>Publish files & folders</DialogTitle>
           <DialogDescription>
@@ -598,7 +603,7 @@ function PublishFilesDialog({
                   >
                     <input
                       type="checkbox"
-                      className="size-4 shrink-0 accent-foreground"
+                      className="size-4 shrink-0 accent-primary"
                       checked={checked}
                       disabled={already || busy}
                       aria-label={`Select folder ${directory.name}`}
@@ -612,11 +617,11 @@ function PublishFilesDialog({
                         setStack((s) => [...s, { id: directory.id, name: directory.name }])
                       }
                     >
-                      <Folder className="size-4 shrink-0 text-muted-foreground" />
+                      <Folder className="size-4 shrink-0 text-folder" />
                       <span className="min-w-0 flex-1 truncate text-sm">{directory.name}</span>
-                      {already && <Badge variant="secondary">Published</Badge>}
+                      {already && <Badge variant="accent">Published</Badge>}
                       {!already && selected.has(directory.id) && (
-                        <Check className="size-4 shrink-0 text-muted-foreground" />
+                        <Check className="size-4 shrink-0 text-primary" />
                       )}
                       <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                     </button>
@@ -633,7 +638,7 @@ function PublishFilesDialog({
                   >
                     <input
                       type="checkbox"
-                      className="size-4 accent-foreground"
+                      className="size-4 accent-primary"
                       checked={checked}
                       disabled={already || busy}
                       aria-label={`Select ${file.name}`}
@@ -646,9 +651,9 @@ function PublishFilesDialog({
                         {formatBytes(file.size)} · {formatDate(file.modifiedAt)}
                       </span>
                     </span>
-                    {already && <Badge variant="secondary">Published</Badge>}
+                    {already && <Badge variant="accent">Published</Badge>}
                     {!already && selected.has(file.id) && (
-                      <Check className="size-4 shrink-0 text-muted-foreground" />
+                      <Check className="size-4 shrink-0 text-primary" />
                     )}
                   </label>
                 );

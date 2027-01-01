@@ -1,9 +1,19 @@
 import { useState } from "react";
-import { Copy, ExternalLink, File, Folder, Globe, Trash2 } from "lucide-react";
+import {
+  Copy,
+  ExternalLink,
+  File,
+  FileText,
+  Film,
+  Folder,
+  Globe,
+  Image,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { ApiError, errorMessage } from "@/lib/api/client";
 import type { Resource } from "@/lib/api/types";
-import { getFile } from "@/features/files/files-api";
+import { getFile, resourceKind } from "@/features/files/files-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -80,7 +90,17 @@ export function ShareDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const isFolder = resource.kind === "directory";
-  const Icon = isFolder ? Folder : File;
+  const kind = resourceKind(resource);
+  const Icon =
+    kind === "folder"
+      ? Folder
+      : kind === "images"
+        ? Image
+        : kind === "videos"
+          ? Film
+          : kind === "documents"
+            ? FileText
+            : File;
   const origin = typeof window === "undefined" ? "https://localhost" : window.location.origin;
 
   const copy = async (path: string, label: string) => {
@@ -152,12 +172,12 @@ export function ShareDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent className="max-h-[85vh] grid-cols-1 overflow-x-hidden overflow-y-auto sm:max-w-lg!">
+      <DialogContent className="grid-cols-1 overflow-x-hidden sm:max-w-lg!">
         <DialogHeader>
           <div className="flex flex-wrap items-center gap-2 pr-6">
             <DialogTitle>{shareId ? "Public share" : "Share publicly"}</DialogTitle>
             {shareId && (
-              <Badge variant="secondary" className="gap-1">
+              <Badge variant="accent" className="gap-1">
                 <Globe className="size-3" />
                 Published
               </Badge>
@@ -174,7 +194,7 @@ export function ShareDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-w-0 items-center gap-3 rounded-lg border bg-muted/40 p-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted">
+          <span data-kind={kind} className="grid size-9 shrink-0 place-items-center rounded-lg">
             <Icon className="size-4" />
           </span>
           <div className="min-w-0 flex-1">

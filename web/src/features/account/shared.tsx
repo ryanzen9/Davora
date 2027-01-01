@@ -144,7 +144,7 @@ export function DirectoryPicker({
     });
   }
   return (
-    <div className="flex flex-col gap-2 rounded-lg border p-2">
+    <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-2">
       <div className="flex items-center gap-2">
         <Button
           type="button"
@@ -177,7 +177,7 @@ export function DirectoryPicker({
                   browse({ id: r.id, path: r.path ?? r.name, permission: r.permission })
                 }
               >
-                <Folder />
+                <Folder className="text-folder" />
                 <span className="truncate flex-1">{r.path ?? r.name}</span>
                 <ChevronRight />
               </Button>
@@ -202,7 +202,7 @@ export function DirectoryPicker({
                   className="w-full justify-start text-left"
                   onClick={() => chooseChild(r)}
                 >
-                  <Folder />
+                  <Folder className="text-folder" />
                   <span className="truncate flex-1">{r.name}</span>
                   <ChevronRight />
                 </Button>

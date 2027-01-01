@@ -109,6 +109,12 @@ function WorkspaceContent() {
   ];
   return (
     <>
+      <a
+        href="#workspace"
+        className="sr-only focus:not-sr-only focus:fixed focus:z-50 focus:rounded-lg focus:bg-card focus:p-3"
+      >
+        Skip to content
+      </a>
       <Sidebar
         variant="floating"
         collapsible="icon"
@@ -129,7 +135,7 @@ function WorkspaceContent() {
                   </span>
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className="text-lg font-semibold tracking-tight leading-5">Davora</span>
-                    <span className="text-[11px] text-muted-foreground">File workspace</span>
+                    <span className="text-xs text-muted-foreground">File workspace</span>
                   </span>
                 </Link>
               </SidebarMenuButton>
@@ -262,8 +268,8 @@ function WorkspaceContent() {
           </SidebarMenu>
         </SidebarFooter>
       </Sidebar>
-      <main className="flex min-w-0 flex-1 flex-col gap-4 md:pl-4">
-        <header className="flex items-center justify-between gap-4 min-h-10">
+      <main id="workspace" tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-5 md:pl-6">
+        <header className="flex items-center justify-between gap-4 min-h-10 border-b border-border pb-3">
           <div className="flex items-center gap-3 min-w-0">
             <SidebarTrigger />
             <span className="text-sm text-muted-foreground hidden sm:inline">Workspace</span>

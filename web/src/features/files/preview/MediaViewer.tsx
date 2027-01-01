@@ -141,7 +141,7 @@ export default function MediaViewer({
           onChange={(event) => applyRate(Number(event.target.value))}
         >
           {RATES.map((value) => (
-            <option key={value} value={value} className="bg-[#202124] text-white">
+            <option key={value} value={value} className="bg-preview-panel text-white">
               {value}×
             </option>
           ))}
@@ -225,9 +225,9 @@ export default function MediaViewer({
             )}
           </div>
         ) : (
-          <div className="w-full max-w-xl rounded-2xl border border-white/10 bg-[#202124] p-5 sm:p-6">
+          <div className="w-full max-w-xl rounded-2xl border border-white/10 bg-preview-panel p-5 sm:p-6">
             <div className="mb-5 flex items-center gap-3">
-              <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-white/10 text-white/80">
+              <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-[#183e3e] text-[#8ce8d6]">
                 <Music2 className="size-5" aria-hidden="true" />
               </span>
               <p className="min-w-0 break-words font-medium text-white">{resource.name}</p>
